@@ -48,12 +48,25 @@ jobs:
           npm test
           npm run typecheck
 
+      - name: Decode Release Keystore
+        run: |
+          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > /tmp/buge-release.jks
+
       - name: Generate native Android project (Expo Prebuild)
         run: npx expo prebuild --platform android --no-install
 
       - name: Build Release APK with Gradle
         working-directory: android
+        env:
+          BUGE_RELEASE_KEYSTORE_PATH: /tmp/buge-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
+
+      - name: Cleanup Keystore
+        if: always()
+        run: rm -f /tmp/buge-release.jks
 
       - name: Prepare versioned APK file
         run: |

@@ -1,6 +1,7 @@
 const {
   withAndroidManifest,
   withMainActivity,
+  withAppBuildGradle,
 } = require('expo/config-plugins');
 
 /**
@@ -40,6 +41,11 @@ function withCampusAndroidPermissionsAndShareFilter(config) {
     }
 
     const app = manifest.application?.[0];
+    if (app && app.$) {
+      // Security hardening: disable ADB backup extraction & cleartext HTTP traffic
+      app.$['android:allowBackup'] = 'false';
+      app.$['android:usesCleartextTraffic'] = 'false';
+    }
     const mainActivity = app?.activity?.find(
       (a) => a.$?.['android:name'] === '.MainActivity'
     );
@@ -191,8 +197,58 @@ function withCampusShareMainActivityBridge(config) {
   });
 }
 
+function withCampusReleaseSigning(config) {
+  return withAppBuildGradle(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    if (contents.includes('BUGE_RELEASE_KEYSTORE_PATH')) {
+      return modConfig;
+    }
+
+    const releaseSigningBlock = `    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+        release {
+            def ksPath = System.getenv("BUGE_RELEASE_KEYSTORE_PATH")
+            if (ksPath != null && new File(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+            } else {
+                storeFile file('debug.keystore')
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }`;
+
+    contents = contents.replace(
+      /\s*signingConfigs\s*\{[\s\S]*?\n\s*\}\s*(?=\n\s*buildTypes)/m,
+      `\n${releaseSigningBlock}\n`
+    );
+
+    contents = contents.replace(
+      /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/m,
+      '$1signingConfig signingConfigs.release'
+    );
+
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
 module.exports = function withCampusAndroidConfig(config) {
   config = withCampusAndroidPermissionsAndShareFilter(config);
   config = withCampusShareMainActivityBridge(config);
+  config = withCampusReleaseSigning(config);
   return config;
 };

@@ -38,6 +38,7 @@
       "expo-sharing",
       "expo-notifications",
       "expo-calendar",
+      "expo-media-library",
       "./plugins/withCampusAndroidConfig",
       [
         "expo-build-properties",
@@ -45,8 +46,8 @@
           "android": {
             "buildArchs": ["arm64-v8a"],
             "enableMinifyInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true,
-            "enableBundleCompression": true
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "enableBundleCompression": false
           }
         }
       ]
