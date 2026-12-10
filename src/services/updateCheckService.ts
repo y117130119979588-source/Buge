@@ -1,6 +1,13 @@
+import { Linking, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import * as IntentLauncher from 'expo-intent-launcher';
+import { File, Paths } from 'expo-file-system';
 
 const GITHUB_REPO_STORE_KEY = 'campus_github_repo_v1';
+const DOMESTIC_GH_MIRRORS = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+];
 
 export const CURRENT_BUILD_NUMBER = Number(
   process.env.EXPO_PUBLIC_BUILD_NUMBER || '0'
@@ -37,6 +44,7 @@ export interface GithubUpdateCheckResult {
   releaseTitle: string;
   releaseNotes: string;
   apkDownloadUrl: string;
+  acceleratedApkUrls: string[];
   releasePageUrl: string;
 }
 
@@ -58,26 +66,39 @@ export async function checkGithubLatestRelease(
     throw new Error('请填写正确的 GitHub 仓库名，格式如：你的用户名/campus-ddl');
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+  const candidateApiUrls = [
+    apiUrl,
+    ...DOMESTIC_GH_MIRRORS.map((prefix) => `${prefix}${apiUrl}`),
+  ];
 
-  let resp: Response;
-  try {
-    resp = await fetch(
-      `https://api.github.com/repos/${repo}/releases/latest`,
-      {
+  let resp: Response | null = null;
+  for (const url of candidateApiUrls) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const r = await fetch(url, {
         headers: {
           Accept: 'application/vnd.github+json',
         },
         signal: controller.signal,
+      });
+      if (r.ok || r.status === 404) {
+        resp = r;
+        break;
       }
-    );
-  } catch {
+      resp = r;
+    } catch {
+      // Try next mirror
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  if (!resp) {
     throw new Error(
-      '连接 GitHub 超时，请检查网络（或在手机浏览器直接打开你的 GitHub Releases 页面下载）'
+      '连接 GitHub 及国内加速通道均超时，请检查手机网络后重试'
     );
-  } finally {
-    clearTimeout(timeout);
   }
 
   if (resp.status === 404) {
@@ -116,6 +137,13 @@ export async function checkGithubLatestRelease(
       ? data.html_url
       : `https://github.com/${repo}/releases/latest`;
 
+  const acceleratedApkUrls = safeApkDownloadUrl.endsWith('.apk')
+    ? [
+        ...DOMESTIC_GH_MIRRORS.map((p) => `${p}${safeApkDownloadUrl}`),
+        safeApkDownloadUrl,
+      ]
+    : [safeApkDownloadUrl];
+
   return {
     hasUpdate:
       CURRENT_BUILD_NUMBER === 0 || latestBuildNumber > CURRENT_BUILD_NUMBER,
@@ -124,6 +152,74 @@ export async function checkGithubLatestRelease(
     releaseTitle: data.name || latestTag,
     releaseNotes: (data.body || '').trim(),
     apkDownloadUrl: safeApkDownloadUrl,
+    acceleratedApkUrls,
     releasePageUrl: safeReleasePageUrl,
   };
+}
+
+/**
+ * Downloads the APK directly inside the app via domestic GitHub mirrors (no VPN needed,
+ * no phone browser ads) and immediately opens Android's native PackageInstaller ("更新 不鸽").
+ * Android enforces APK signature verification on overwrite install so mirrors cannot tamper.
+ */
+export async function downloadAndInstallApkInApp(
+  update: GithubUpdateCheckResult,
+  onStatus?: (statusText: string) => void
+): Promise<void> {
+  if (Platform.OS !== 'android') {
+    await Linking.openURL(update.releasePageUrl);
+    return;
+  }
+
+  const urls =
+    update.acceleratedApkUrls && update.acceleratedApkUrls.length > 0
+      ? update.acceleratedApkUrls
+      : [update.apkDownloadUrl];
+
+  const safeTag = update.latestTag.replace(/[^\w.\-]/g, '_') || 'latest';
+  const destFile = new File(Paths.cache, `buge_update_${safeTag}.apk`);
+
+  let downloaded: File | null = null;
+  for (let i = 0; i < urls.length; i += 1) {
+    const url = urls[i];
+    const isMirror = i < urls.length - 1 && urls.length > 1;
+    onStatus?.(
+      isMirror
+        ? `正在通过国内加速通道 ${i + 1} 下载安装包（免梯子）...`
+        : '正在通过 GitHub 官方通道下载安装包...'
+    );
+    try {
+      if (destFile.exists) {
+        destFile.delete();
+      }
+      const res = await File.downloadFileAsync(url, destFile, {
+        idempotent: true,
+      });
+      // Sanity check: a real React Native APK is always > 5 MB (reject HTML error pages from mirrors)
+      if (res.exists && typeof res.size === 'number' && res.size > 5 * 1024 * 1024) {
+        downloaded = res;
+        break;
+      }
+    } catch {
+      // Automatically fall through to next mirror or direct GitHub URL
+    }
+  }
+
+  if (!downloaded) {
+    onStatus?.('直下通道暂不可用，正在打开加速下载链接...');
+    await Linking.openURL(urls[0] || update.apkDownloadUrl);
+    return;
+  }
+
+  onStatus?.('下载完成，正在拉起系统更新界面...');
+  try {
+    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+      data: downloaded.contentUri,
+      flags: 1 | 268435456, // FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK
+      type: 'application/vnd.android.package-archive',
+    });
+  } catch {
+    // Fallback to browser if running inside Expo Go without REQUEST_INSTALL_PACKAGES
+    await Linking.openURL(urls[0] || update.apkDownloadUrl);
+  }
 }

@@ -30,6 +30,7 @@ function withCampusAndroidPermissionsAndShareFilter(config) {
       'android.permission.WRITE_CALENDAR',
       'android.permission.RECORD_AUDIO',
       'android.permission.VIBRATE',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
     ];
 
     for (const perm of requiredPermissions) {

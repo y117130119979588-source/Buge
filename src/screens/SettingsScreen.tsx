@@ -36,6 +36,7 @@ import {
 import {
   checkGithubLatestRelease,
   CURRENT_BUILD_NUMBER,
+  downloadAndInstallApkInApp,
   loadSavedGithubRepo,
   saveGithubRepo,
   type GithubUpdateCheckResult,
@@ -93,6 +94,8 @@ export function SettingsScreen() {
   const [updateInfo, setUpdateInfo] = useState<GithubUpdateCheckResult | null>(
     null
   );
+  const [downloadingApk, setDownloadingApk] = useState(false);
+  const [apkStatusText, setApkStatusText] = useState('');
   const [autoDetectPrefs, setAutoDetectPrefs] = useState<AutoDetectPrefs>(
     DEFAULT_AUTO_DETECT_PREFS
   );
@@ -1079,12 +1082,37 @@ export function SettingsScreen() {
             ) : null}
             {updateInfo.apkDownloadUrl ? (
               <Pressable
-                style={styles.downloadApkBtn}
-                onPress={() => Linking.openURL(updateInfo.apkDownloadUrl)}
+                style={[
+                  styles.downloadApkBtn,
+                  downloadingApk && { opacity: 0.72 },
+                ]}
+                disabled={downloadingApk}
+                onPress={async () => {
+                  setDownloadingApk(true);
+                  setApkStatusText('正在连接国内加速通道...');
+                  try {
+                    await downloadAndInstallApkInApp(updateInfo, (msg) =>
+                      setApkStatusText(msg)
+                    );
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : '下载更新失败'
+                    );
+                  } finally {
+                    setDownloadingApk(false);
+                    setApkStatusText('');
+                  }
+                }}
               >
-                <Ionicons name="cloud-download" size={16} color="#FFFFFF" />
+                {downloadingApk ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="cloud-download" size={16} color="#FFFFFF" />
+                )}
                 <Text style={styles.downloadApkBtnText}>
-                  立即下载 {updateInfo.latestTag} 安装包 (.apk)
+                  {downloadingApk
+                    ? apkStatusText || '正在高速下载...'
+                    : `🚀 国内免梯子直接更新 (${updateInfo.latestTag})`}
                 </Text>
               </Pressable>
             ) : null}

@@ -37,6 +37,7 @@ import * as SecureStore from 'expo-secure-store';
 import {
   checkGithubLatestRelease,
   CURRENT_BUILD_NUMBER,
+  downloadAndInstallApkInApp,
   loadSavedGithubRepo,
   type GithubUpdateCheckResult,
 } from './src/services/updateCheckService.ts';
@@ -68,6 +69,8 @@ function MainShell() {
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<GithubUpdateCheckResult | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadStatusText, setDownloadStatusText] = useState('');
   const appStateRef = useRef(AppState.currentState);
 
   useEffect(() => {
@@ -357,15 +360,34 @@ function MainShell() {
                   '包含最新功能优化与问题修复，覆盖安装即可，课表、DDL、资料库与 API Key 全部自动保留。'}
               </Text>
               <Pressable
-                style={styles.updatePrimaryBtn}
-                onPress={() => {
-                  const url = availableUpdate.apkDownloadUrl;
-                  setAvailableUpdate(null);
-                  if (url) void Linking.openURL(url);
+                style={[
+                  styles.updatePrimaryBtn,
+                  downloadingUpdate && { opacity: 0.72 },
+                ]}
+                disabled={downloadingUpdate}
+                onPress={async () => {
+                  const target = availableUpdate;
+                  setDownloadingUpdate(true);
+                  setDownloadStatusText('正在连接国内加速通道...');
+                  try {
+                    await downloadAndInstallApkInApp(target, (msg) =>
+                      setDownloadStatusText(msg)
+                    );
+                    setAvailableUpdate(null);
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : '下载更新失败'
+                    );
+                  } finally {
+                    setDownloadingUpdate(false);
+                    setDownloadStatusText('');
+                  }
                 }}
               >
                 <Text style={styles.updatePrimaryBtnText}>
-                  立即下载更新 ({availableUpdate.latestTag})
+                  {downloadingUpdate
+                    ? downloadStatusText || '正在高速下载更新...'
+                    : `🚀 国内免梯子一键更新 (${availableUpdate.latestTag})`}
                 </Text>
               </Pressable>
               <View style={styles.updateSecondaryRow}>
