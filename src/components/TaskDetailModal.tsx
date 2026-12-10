@@ -18,7 +18,10 @@ import type {
   TaskSubtask,
 } from '../domain/types.ts';
 import { getRevisionsForTask } from '../db/database.ts';
-import { formatReadableDateTime } from '../domain/taskDiff.ts';
+import {
+  formatReadableDateTime,
+  formatTaskTimeRange,
+} from '../domain/taskDiff.ts';
 import { useAppStore } from '../store/AppContext.tsx';
 
 export function TaskDetailModal({
@@ -43,6 +46,7 @@ export function TaskDetailModal({
   const [courseName, setCourseName] = useState('');
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
+  const [startAt, setStartAt] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
@@ -55,6 +59,7 @@ export function TaskDetailModal({
       setCourseName(task.courseName);
       setLocation(task.location);
       setNotes(task.notes);
+      setStartAt(task.startAt ?? '');
       setDueAt(task.dueAt);
       setSubtasks(task.subtasks ?? []);
       setNewSubtaskText('');
@@ -71,6 +76,29 @@ export function TaskDetailModal({
     const cur = new Date(dueAt);
     const base = Number.isNaN(cur.getTime()) ? new Date() : cur;
     setDueAt(new Date(base.getTime() + h * 3600 * 1000).toISOString());
+  };
+
+  const shiftStartHours = (h: number) => {
+    const cur = new Date(startAt || dueAt);
+    const base = Number.isNaN(cur.getTime()) ? new Date() : cur;
+    const nextStart = new Date(base.getTime() + h * 3600 * 1000);
+    const dueDate = new Date(dueAt);
+    if (!Number.isNaN(dueDate.getTime()) && nextStart.getTime() >= dueDate.getTime()) {
+      // Keep startAt strictly before dueAt (push dueAt forward by 1h if needed)
+      setDueAt(new Date(nextStart.getTime() + 60 * 60 * 1000).toISOString());
+    }
+    setStartAt(nextStart.toISOString());
+  };
+
+  const toggleTimeRangeMode = () => {
+    if (startAt) {
+      setStartAt('');
+    } else {
+      const dueDate = new Date(dueAt);
+      const base = Number.isNaN(dueDate.getTime()) ? new Date() : dueDate;
+      // Default to 2 hours before end time
+      setStartAt(new Date(base.getTime() - 2 * 3600 * 1000).toISOString());
+    }
   };
 
   const handleAddSubtask = () => {
@@ -91,6 +119,7 @@ export function TaskDetailModal({
         courseName: courseName.trim(),
         location: location.trim(),
         notes: notes.trim(),
+        startAt: startAt.trim(),
         dueAt,
         subtasks,
         recurrence,
@@ -193,9 +222,57 @@ export function TaskDetailModal({
               </View>
             </View>
 
-            <Text style={styles.fieldLabel}>
-              截止时间：{formatReadableDateTime(dueAt)}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={styles.fieldLabel}>
+                {startAt
+                  ? `时间段：${formatTaskTimeRange(startAt, dueAt)}`
+                  : `截止时间：${formatReadableDateTime(dueAt)}`}
+              </Text>
+              <Pressable
+                style={[
+                  styles.shiftPill,
+                  startAt ? { backgroundColor: THEME.primary } : undefined,
+                ]}
+                onPress={toggleTimeRangeMode}
+              >
+                <Text
+                  style={[
+                    styles.shiftPillText,
+                    startAt ? { color: '#FFFFFF' } : undefined,
+                  ]}
+                >
+                  {startAt ? '✓ 时间段模式' : '+ 设为时间段'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {startAt ? (
+              <>
+                <Text style={styles.fieldLabel}>
+                  开始时间：{formatReadableDateTime(startAt)}
+                </Text>
+                <View style={styles.shiftRow}>
+                  {[
+                    { label: '-1天', h: -24 },
+                    { label: '-1小时', h: -1 },
+                    { label: '+1小时', h: 1 },
+                    { label: '+1天', h: 24 },
+                  ].map((b) => (
+                    <Pressable
+                      key={`start_${b.label}`}
+                      style={styles.shiftPill}
+                      onPress={() => shiftStartHours(b.h)}
+                    >
+                      <Text style={styles.shiftPillText}>{b.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={styles.fieldLabel}>
+                  结束/截止时间：{formatReadableDateTime(dueAt)}
+                </Text>
+              </>
+            ) : null}
+
             <View style={styles.shiftRow}>
               {[
                 { label: '-1天', h: -24 },

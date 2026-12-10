@@ -15,7 +15,7 @@ import {
 
 const DB_NAME = 'campus_ddl_assistant.db';
 const JSON_FALLBACK_FILENAME = 'campus_ddl_local_store_v1.json';
-const TARGET_SCHEMA_VERSION = 4;
+const TARGET_SCHEMA_VERSION = 5;
 
 export interface FullBackupPayload {
   schemaVersion: number;
@@ -310,6 +310,20 @@ async function migrateDb(db: SQLite.SQLiteDatabase): Promise<void> {
     await safeAlter(
       "ALTER TABLE tasks ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none';"
     );
+    await db.execAsync('PRAGMA user_version = 4;');
+  }
+
+  if (currentVersion < 5) {
+    const safeAlter = async (sql: string) => {
+      try {
+        await db.execAsync(sql);
+      } catch {
+        // Column may already exist
+      }
+    };
+    await safeAlter(
+      "ALTER TABLE tasks ADD COLUMN start_at TEXT NOT NULL DEFAULT '';"
+    );
     await db.execAsync(`PRAGMA user_version = ${TARGET_SCHEMA_VERSION};`);
   }
 }
@@ -406,10 +420,12 @@ export async function saveSemesterConfig(config: SemesterConfig): Promise<void> 
 // ==================== Tasks & Revisions Repository ====================
 
 function mapRowToTask(row: Record<string, unknown>): TaskItem {
+  const startAtRaw = String(row.start_at ?? '').trim();
   return {
     id: String(row.id),
     title: String(row.title),
     courseName: String(row.course_name ?? ''),
+    startAt: startAtRaw || undefined,
     dueAt: String(row.due_at),
     location: String(row.location ?? ''),
     priority: (row.priority as TaskItem['priority']) || 'medium',
@@ -470,15 +486,16 @@ export async function upsertTask(task: TaskItem): Promise<void> {
 
   await db.runAsync(
     `INSERT OR REPLACE INTO tasks (
-      id, title, course_name, due_at, location, priority, status, notes,
+      id, title, course_name, start_at, due_at, location, priority, status, notes,
       remind_offsets_json, source_type, source_snippet, source_image_uri,
       notification_ids_json, calendar_event_id, revision_count, created_at, updated_at,
       subtasks_json, recurrence
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       task.id,
       task.title,
       task.courseName,
+      task.startAt ?? '',
       task.dueAt,
       task.location,
       task.priority,

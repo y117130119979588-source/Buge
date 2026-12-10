@@ -83,12 +83,26 @@ export function extractAndValidateAIEnvelope(
       const t = obj.task as Record<string, unknown>;
       const title = String(t.title ?? '').trim();
       if (!title) continue;
+      const dueAt = normalizeIsoDate(t.dueAt, fallbackNow);
+      let startAt: string | undefined;
+      if (typeof t.startAt === 'string' && t.startAt.trim()) {
+        const parsedStart = new Date(t.startAt.trim());
+        const parsedDue = new Date(dueAt);
+        if (
+          !Number.isNaN(parsedStart.getTime()) &&
+          !Number.isNaN(parsedDue.getTime()) &&
+          parsedStart.getTime() < parsedDue.getTime()
+        ) {
+          startAt = parsedStart.toISOString();
+        }
+      }
       actions.push({
         type: 'CREATE_TASK',
         task: {
           title,
           courseName: String(t.courseName ?? t.courseOrGroup ?? '').trim(),
-          dueAt: normalizeIsoDate(t.dueAt, fallbackNow),
+          startAt,
+          dueAt,
           location: String(t.location ?? '').trim(),
           priority: normalizePriority(t.priority),
           notes: String(t.notes ?? '').trim(),
@@ -107,6 +121,17 @@ export function extractAndValidateAIEnvelope(
       const cleanPatch: Record<string, unknown> = {};
       if (typeof p.title === 'string' && p.title.trim()) cleanPatch.title = p.title.trim();
       if (typeof p.courseName === 'string') cleanPatch.courseName = p.courseName.trim();
+      if (typeof p.startAt === 'string') {
+        const trimmedStart = p.startAt.trim();
+        if (!trimmedStart) {
+          cleanPatch.startAt = '';
+        } else {
+          const dtStart = new Date(trimmedStart);
+          if (!Number.isNaN(dtStart.getTime())) {
+            cleanPatch.startAt = dtStart.toISOString();
+          }
+        }
+      }
       if (typeof p.dueAt === 'string' && p.dueAt.trim()) {
         const dt = new Date(p.dueAt.trim());
         if (!Number.isNaN(dt.getTime())) {

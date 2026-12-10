@@ -15,7 +15,9 @@ import {
   buildTaskDiffFields,
   applyTaskPatchWithRevision,
   rollbackTaskWithRevision,
+  formatTaskTimeRange,
 } from '../taskDiff.ts';
+import { getCountdownBadge } from '../timelineGrouping.ts';
 import { extractAndValidateAIEnvelope } from '../aiJsonParser.ts';
 import { computeLongScreenshotSlices } from '../imageSliceMath.ts';
 import {
@@ -390,4 +392,77 @@ test('matchClassroomToBuilding matches Ningbo University North and East campus c
 
   const b4 = matchClassroomToBuilding('@北区室外匹克球场(缓设)');
   assert.equal(b4?.id, 'nbu_north_sports');
+});
+
+test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and compute in-progress countdown', () => {
+  const raw = JSON.stringify({
+    summary: '已识别时间段活动',
+    actions: [
+      {
+        type: 'CREATE_TASK',
+        task: {
+          title: '【正式答辩】挑战杯院赛',
+          courseName: '科创竞赛',
+          startAt: '2026-12-12T14:00:00+08:00',
+          dueAt: '2026-12-12T16:00:00+08:00',
+          location: '安中大楼报告厅',
+          priority: 'high',
+          notes: '提前15分钟拷PPT',
+        },
+      },
+    ],
+  });
+
+  const env = extractAndValidateAIEnvelope(raw);
+  assert.equal(env.actions.length, 1);
+  assert.equal(env.actions[0].type, 'CREATE_TASK');
+  if (env.actions[0].type === 'CREATE_TASK') {
+    assert.ok(env.actions[0].task.startAt);
+    const sameDayStr = formatTaskTimeRange(
+      env.actions[0].task.startAt,
+      env.actions[0].task.dueAt
+    );
+    assert.ok(sameDayStr.includes('14:00 - 16:00'));
+
+    const multiDayStr = formatTaskTimeRange(
+      '2026-12-10T09:00:00+08:00',
+      '2026-12-15T17:00:00+08:00'
+    );
+    assert.ok(multiDayStr.includes('→'));
+
+    const baseTask: TaskItem = {
+      id: 't_range_1',
+      title: env.actions[0].task.title,
+      courseName: '科创竞赛',
+      startAt: env.actions[0].task.startAt,
+      dueAt: env.actions[0].task.dueAt,
+      location: '安中大楼报告厅',
+      priority: 'high',
+      status: 'todo',
+      notes: '',
+      remindOffsetsMin: [1440, 180, 30],
+      sourceType: 'text',
+      sourceSnippet: '',
+      sourceImageUri: '',
+      notificationIds: [],
+      calendarEventId: '',
+      revisionCount: 0,
+      createdAt: '2026-12-10T00:00:00Z',
+      updatedAt: '2026-12-10T00:00:00Z',
+    };
+
+    const beforeBadge = getCountdownBadge(
+      baseTask,
+      new Date('2026-12-12T12:00:00+08:00')
+    );
+    assert.equal(beforeBadge.label, '2h后开始');
+    assert.equal(beforeBadge.urgency, 'critical');
+
+    const duringBadge = getCountdownBadge(
+      baseTask,
+      new Date('2026-12-12T15:00:00+08:00')
+    );
+    assert.equal(duringBadge.label, '进行中 · 剩1h');
+    assert.equal(duringBadge.urgency, 'critical');
+  }
 });

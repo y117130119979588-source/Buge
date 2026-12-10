@@ -124,6 +124,7 @@ interface AppContextValue {
   createManualTask: (draft: {
     title: string;
     courseName: string;
+    startAt?: string;
     dueAt: string;
     location: string;
     priority: TaskItem['priority'];
@@ -505,6 +506,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             id: makeId('task'),
             title: act.task.title,
             courseName: act.task.courseName ?? '',
+            startAt: act.task.startAt || undefined,
             dueAt: act.task.dueAt,
             location: act.task.location ?? '',
             priority: act.task.priority ?? 'medium',
@@ -562,6 +564,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (draft: {
       title: string;
       courseName: string;
+      startAt?: string;
       dueAt: string;
       location: string;
       priority: TaskItem['priority'];
@@ -573,6 +576,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id: makeId('task'),
         title: draft.title.trim(),
         courseName: draft.courseName.trim(),
+        startAt: draft.startAt || undefined,
         dueAt: draft.dueAt,
         location: draft.location.trim(),
         priority: draft.priority,

@@ -14,7 +14,9 @@ export interface TaskItem {
   id: string;
   title: string;
   courseName: string;
-  dueAt: string; // ISO 8601 string
+  /** 可选：时间段型任务的开始时间（ISO 8601）；若为空则为单点 DDL */
+  startAt?: string;
+  dueAt: string; // ISO 8601 string（单点 DDL 为截止时间；时间段任务为结束时间）
   location: string;
   priority: TaskPriority;
   status: TaskStatus;
@@ -35,6 +37,7 @@ export interface TaskItem {
 export interface TaskSnapshot {
   title: string;
   courseName: string;
+  startAt?: string;
   dueAt: string;
   location: string;
   priority: TaskPriority;
@@ -150,6 +153,7 @@ export type AIAction =
       task: {
         title: string;
         courseName?: string;
+        startAt?: string;
         dueAt: string;
         location?: string;
         priority?: TaskPriority;

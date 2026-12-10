@@ -11,7 +11,8 @@ import type {
 const FIELD_LABELS: Record<keyof TaskSnapshot, string> = {
   title: '事项名称',
   courseName: '所属课程/来源',
-  dueAt: '截止时间',
+  startAt: '开始时间',
+  dueAt: '截止/结束时间',
   location: '地点/提交方式',
   priority: '优先级',
   status: '完成状态',
@@ -41,12 +42,45 @@ export function formatReadableDateTime(iso: string): string {
   return `${month}月${day}日 (${weekdays[d.getDay()]}) ${hh}:${mm}`;
 }
 
+export function formatTaskTimeRange(
+  startAt: string | undefined,
+  dueAt: string
+): string {
+  if (!startAt) return formatReadableDateTime(dueAt);
+  const start = new Date(startAt);
+  const end = new Date(dueAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return formatReadableDateTime(dueAt);
+  }
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const sMonth = start.getMonth() + 1;
+  const sDay = start.getDate();
+  const sHH = String(start.getHours()).padStart(2, '0');
+  const sMM = String(start.getMinutes()).padStart(2, '0');
+  const eMonth = end.getMonth() + 1;
+  const eDay = end.getDate();
+  const eHH = String(end.getHours()).padStart(2, '0');
+  const eMM = String(end.getMinutes()).padStart(2, '0');
+
+  const sameDay =
+    start.getFullYear() === end.getFullYear() &&
+    start.getMonth() === end.getMonth() &&
+    start.getDate() === end.getDate();
+
+  if (sameDay) {
+    return `${sMonth}月${sDay}日 (${weekdays[start.getDay()]}) ${sHH}:${sMM} - ${eHH}:${eMM}`;
+  }
+  return `${sMonth}月${sDay}日 ${sHH}:${sMM} → ${eMonth}月${eDay}日 ${eHH}:${eMM}`;
+}
+
 function formatFieldDisplay<K extends keyof TaskSnapshot>(
   field: K,
   val: TaskSnapshot[K]
 ): string {
   if (val === undefined || val === null || val === '') return '（空）';
-  if (field === 'dueAt') return formatReadableDateTime(String(val));
+  if (field === 'dueAt' || field === 'startAt') {
+    return formatReadableDateTime(String(val));
+  }
   if (field === 'priority') return PRIORITY_TEXT[val as TaskPriority] ?? String(val);
   if (field === 'status') return STATUS_TEXT[val as TaskStatus] ?? String(val);
   return String(val);
@@ -56,6 +90,7 @@ export function extractTaskSnapshot(task: TaskItem): TaskSnapshot {
   return {
     title: task.title,
     courseName: task.courseName,
+    startAt: task.startAt || undefined,
     dueAt: task.dueAt,
     location: task.location,
     priority: task.priority,
@@ -72,6 +107,7 @@ export function buildTaskDiffFields(
   const keys: Array<keyof TaskSnapshot> = [
     'title',
     'courseName',
+    'startAt',
     'dueAt',
     'location',
     'priority',
@@ -84,13 +120,16 @@ export function buildTaskDiffFields(
     if (nextVal === undefined) continue;
 
     const curVal = existing[key];
-    if (key === 'dueAt') {
-      const curTime = new Date(String(curVal)).getTime();
-      const nextTime = new Date(String(nextVal)).getTime();
+    if (key === 'dueAt' || key === 'startAt') {
+      const curStr = String(curVal ?? '').trim();
+      const nextStr = String(nextVal ?? '').trim();
+      if (!curStr && !nextStr) continue;
+      const curTime = curStr ? new Date(curStr).getTime() : NaN;
+      const nextTime = nextStr ? new Date(nextStr).getTime() : NaN;
       if (!Number.isNaN(curTime) && !Number.isNaN(nextTime) && curTime === nextTime) {
         continue;
       }
-    } else if (String(curVal).trim() === String(nextVal).trim()) {
+    } else if (String(curVal ?? '').trim() === String(nextVal ?? '').trim()) {
       continue;
     }
 
@@ -118,6 +157,10 @@ export function applyTaskPatchWithRevision(
     title: patch.title !== undefined ? patch.title : existing.title,
     courseName:
       patch.courseName !== undefined ? patch.courseName : existing.courseName,
+    startAt:
+      patch.startAt !== undefined
+        ? patch.startAt.trim() || undefined
+        : existing.startAt,
     dueAt: patch.dueAt !== undefined ? patch.dueAt : existing.dueAt,
     location: patch.location !== undefined ? patch.location : existing.location,
     priority: patch.priority !== undefined ? patch.priority : existing.priority,
@@ -160,6 +203,7 @@ export function rollbackTaskWithRevision(
     ...current,
     title: snap.title,
     courseName: snap.courseName,
+    startAt: snap.startAt || undefined,
     dueAt: snap.dueAt,
     location: snap.location,
     priority: snap.priority,

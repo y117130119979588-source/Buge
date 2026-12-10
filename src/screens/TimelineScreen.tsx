@@ -25,7 +25,7 @@ import {
   groupTasksIntoTimeline,
   type CountdownUrgency,
 } from '../domain/timelineGrouping.ts';
-import { formatReadableDateTime } from '../domain/taskDiff.ts';
+import { formatTaskTimeRange } from '../domain/taskDiff.ts';
 import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
 import { FocusTimerModal } from '../components/FocusTimerModal.tsx';
 import { CampusMapModal } from '../components/CampusMapModal.tsx';
@@ -333,7 +333,7 @@ export function TimelineScreen() {
                         {ex.title}
                       </Text>
                       <Text style={styles.examSub} numberOfLines={1}>
-                        {formatReadableDateTime(ex.dueAt)}
+                        {formatTaskTimeRange(ex.startAt, ex.dueAt)}
                         {ex.location ? ` · @${ex.location}` : ''}
                       </Text>
                     </View>
@@ -558,7 +558,7 @@ export function TimelineScreen() {
                       {task.title}
                     </Text>
                     <Text style={styles.boardCardDue} numberOfLines={1}>
-                      {formatReadableDateTime(task.dueAt)}
+                      {formatTaskTimeRange(task.startAt, task.dueAt)}
                     </Text>
                     {task.courseName ? (
                       <View style={styles.courseTag}>
@@ -603,7 +603,8 @@ export function TimelineScreen() {
                         {topTask.title}
                       </Text>
                       <Text style={styles.focusMeta}>
-                        截止：{formatReadableDateTime(topTask.dueAt)}
+                        {topTask.startAt ? '时段：' : '截止：'}
+                        {formatTaskTimeRange(topTask.startAt, topTask.dueAt)}
                         {topTask.courseName ? ` · ${topTask.courseName}` : ''}
                         {topTask.location ? ` · @${topTask.location}` : ''}
                       </Text>
@@ -766,8 +767,13 @@ export function TimelineScreen() {
                         </View>
 
                         <View style={styles.metaRow}>
+                          {task.startAt ? (
+                            <View style={styles.checklistPill}>
+                              <Text style={styles.checklistPillText}>时段</Text>
+                            </View>
+                          ) : null}
                           <Text style={styles.dueText}>
-                            {formatReadableDateTime(task.dueAt)}
+                            {formatTaskTimeRange(task.startAt, task.dueAt)}
                           </Text>
                           {task.revisionCount > 0 ? (
                             <View style={styles.revBadge}>
@@ -866,7 +872,7 @@ export function TimelineScreen() {
                     <View style={styles.taskMain}>
                       <Text style={styles.taskTitleDone}>{task.title}</Text>
                       <Text style={styles.dueText}>
-                        {formatReadableDateTime(task.dueAt)}
+                        {formatTaskTimeRange(task.startAt, task.dueAt)}
                       </Text>
                     </View>
                   </Pressable>

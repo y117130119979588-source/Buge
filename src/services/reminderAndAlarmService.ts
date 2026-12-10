@@ -266,6 +266,12 @@ export async function syncTaskRemindersAndCalendar(
     return { notificationIds: [], calendarEventId: task.calendarEventId };
   }
 
+  const parsedStart = task.startAt ? new Date(task.startAt) : null;
+  const hasValidRange =
+    parsedStart !== null &&
+    !Number.isNaN(parsedStart.getTime()) &&
+    parsedStart.getTime() < dueDate.getTime();
+
   const now = new Date();
   const newNotificationIds: string[] = [];
 
@@ -273,6 +279,28 @@ export async function syncTaskRemindersAndCalendar(
   try {
     const granted = await initializeNotificationChannels();
     if (granted) {
+      if (hasValidRange && parsedStart) {
+        const startTrigger = new Date(parsedStart.getTime() - 15 * 60 * 1000);
+        if (startTrigger.getTime() > now.getTime() + 5000) {
+          const startNotifId = await Notifications.scheduleNotificationAsync({
+            content: {
+              title: `⏱️ 时段即将开始：${task.title}`,
+              body: `还有 15 分钟开始${
+                task.courseName ? ` · ${task.courseName}` : ''
+              }${task.location ? ` @ ${task.location}` : ''}`,
+              sound: true,
+              data: { kind: 'ddl_reminder', taskId: task.id },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: startTrigger,
+              channelId: DDL_CHANNEL_ID,
+            },
+          });
+          newNotificationIds.push(startNotifId);
+        }
+      }
+
       const offsets = Array.from(new Set([...task.remindOffsetsMin, 0])).sort(
         (a, b) => b - a
       );
@@ -306,7 +334,10 @@ export async function syncTaskRemindersAndCalendar(
     try {
       const cal = await ensureCampusSystemCalendar();
       if (cal) {
-        const startDate = new Date(dueDate.getTime() - 45 * 60 * 1000);
+        const startDate =
+          hasValidRange && parsedStart
+            ? parsedStart
+            : new Date(dueDate.getTime() - 45 * 60 * 1000);
         const eventDetails: Partial<Calendar.ModifiableEventProperties> = {
           title: `[DDL] ${task.title}${task.courseName ? ` (${task.courseName})` : ''}`,
           startDate,

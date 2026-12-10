@@ -263,22 +263,47 @@ export function TimetableScreen() {
         if (t.status === 'done') return false;
         const d = new Date(t.dueAt);
         if (Number.isNaN(d.getTime())) return false;
-        return (
-          getCurrentAcademicWeek(d, semester.firstMondayDate) === viewingWeek
-        );
+        const dueWeek = getCurrentAcademicWeek(d, semester.firstMondayDate);
+        if (dueWeek === viewingWeek) return true;
+        if (t.startAt) {
+          const s = new Date(t.startAt);
+          if (!Number.isNaN(s.getTime())) {
+            const startWeek = getCurrentAcademicWeek(s, semester.firstMondayDate);
+            return startWeek <= viewingWeek && viewingWeek <= dueWeek;
+          }
+        }
+        return false;
       })
       .map((t) => {
         const d = new Date(t.dueAt);
+        const s = t.startAt ? new Date(t.startAt) : null;
+        const hasValidStart =
+          s !== null && !Number.isNaN(s.getTime()) && s.getTime() < d.getTime();
+        const sameDayRange =
+          hasValidStart &&
+          s !== null &&
+          s.getFullYear() === d.getFullYear() &&
+          s.getMonth() === d.getMonth() &&
+          s.getDate() === d.getDate();
+
         const hh = String(d.getHours()).padStart(2, '0');
         const mm = String(d.getMinutes()).padStart(2, '0');
+        const sHH = s ? String(s.getHours()).padStart(2, '0') : '';
+        const sMM = s ? String(s.getMinutes()).padStart(2, '0') : '';
+        const dueMin = d.getHours() * 60 + d.getMinutes();
+        const startMin =
+          sameDayRange && s ? s.getHours() * 60 + s.getMinutes() : null;
+
         return {
           task: t,
           isoDay: getIsoWeekday(d),
-          dueTime: `${hh}:${mm}`,
-          dueMin: d.getHours() * 60 + d.getMinutes(),
+          dueTime: sameDayRange ? `${sHH}:${sMM}-${hh}:${mm}` : `${hh}:${mm}`,
+          dueMin,
+          startMin,
+          isSameDayRange: sameDayRange,
         };
       })
-      .sort((a, b) => a.isoDay - b.isoDay || a.dueMin - b.dueMin);
+      .sort((a, b) => a.isoDay - b.isoDay || (a.startMin ?? a.dueMin) - (b.startMin ?? b.dueMin));
   }, [semester, tasks, viewingWeek]);
 
   const nowDate = new Date();
@@ -892,32 +917,44 @@ export function TimetableScreen() {
                       </Pressable>
                     );
                   })}
-                  {/* Pending DDL Markers on Real Clock Scale */}
+                  {/* Pending DDL Markers & Time-Range Blocks on Real Clock Scale */}
                   {ddlTasksThisWeek
                     .filter((d) => d.isoDay === isoDay)
                     .map((d) => {
-                      const clampedMin = Math.max(
+                      const anchorMin = d.isSameDayRange && d.startMin !== null ? d.startMin : d.dueMin;
+                      const clampedStartMin = Math.max(
                         TIMELINE_START_HOUR * 60,
-                        Math.min(TIMELINE_END_HOUR * 60 + 25, d.dueMin)
+                        Math.min(TIMELINE_END_HOUR * 60 + 25, anchorMin)
                       );
                       const top =
-                        ((clampedMin - TIMELINE_START_HOUR * 60) / 60) *
+                        ((clampedStartMin - TIMELINE_START_HOUR * 60) / 60) *
                         TIMELINE_HOUR_HEIGHT;
+                      const rangeHeight =
+                        d.isSameDayRange && d.startMin !== null
+                          ? Math.max(
+                              34,
+                              ((Math.min(TIMELINE_END_HOUR * 60 + 45, d.dueMin) - clampedStartMin) / 60) *
+                                TIMELINE_HOUR_HEIGHT -
+                                2
+                            )
+                          : undefined;
                       return (
                         <Pressable
                           key={`tddl_${d.task.id}`}
                           style={[
                             styles.timelineDdlBlock,
-                            { top: Math.max(2, top - 16) },
+                            rangeHeight !== undefined
+                              ? { top: Math.max(2, top), height: rangeHeight }
+                              : { top: Math.max(2, top - 16) },
                           ]}
                           onPress={() => setSelectedDdlTask(d.task)}
                         >
                           <Text style={styles.timelineDdlTime} numberOfLines={1}>
-                            🚩 {d.dueTime}
+                            {d.isSameDayRange ? '⏱️' : '🚩'} {d.dueTime}
                           </Text>
                           <Text
                             style={styles.timelineDdlTitle}
-                            numberOfLines={1}
+                            numberOfLines={rangeHeight && rangeHeight >= 52 ? 2 : 1}
                           >
                             {d.task.title}
                           </Text>

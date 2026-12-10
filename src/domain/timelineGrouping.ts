@@ -24,6 +24,12 @@ export function getCountdownBadge(task: TaskItem, now = new Date()): CountdownBa
     return { label: '待定时间', urgency: 'normal' };
   }
 
+  const start = task.startAt ? new Date(task.startAt) : null;
+  const hasValidRange =
+    start !== null &&
+    !Number.isNaN(start.getTime()) &&
+    start.getTime() < due.getTime();
+
   const diffMs = due.getTime() - now.getTime();
   const absMin = Math.round(Math.abs(diffMs) / 60000);
 
@@ -32,6 +38,44 @@ export function getCountdownBadge(task: TaskItem, now = new Date()): CountdownBa
     const hours = Math.floor(absMin / 60);
     if (hours < 24) return { label: `已逾期 ${hours}小时`, urgency: 'overdue' };
     return { label: `已逾期 ${Math.floor(hours / 24)}天`, urgency: 'overdue' };
+  }
+
+  if (hasValidRange && start) {
+    const untilStartMs = start.getTime() - now.getTime();
+    if (untilStartMs <= 0) {
+      // Currently inside the time range window!
+      if (absMin < 60) {
+        return { label: `进行中 · 剩${Math.max(1, absMin)}分`, urgency: 'critical' };
+      }
+      const hours = Math.floor(absMin / 60);
+      if (hours < 24) {
+        return {
+          label: `进行中 · 剩${hours}h`,
+          urgency: hours < 6 ? 'critical' : 'soon',
+        };
+      }
+      return {
+        label: `进行中 · 剩${Math.floor(hours / 24)}天`,
+        urgency: 'soon',
+      };
+    }
+
+    const startMin = Math.round(untilStartMs / 60000);
+    if (startMin < 60) {
+      return { label: `${Math.max(1, startMin)}分后开始`, urgency: 'critical' };
+    }
+    const startHours = Math.floor(startMin / 60);
+    if (startHours < 6) {
+      return { label: `${startHours}h后开始`, urgency: 'critical' };
+    }
+    if (startHours < 24) {
+      return { label: `${startHours}h后开始`, urgency: 'soon' };
+    }
+    const startDays = Math.floor(startHours / 24);
+    return {
+      label: `${startDays}天后开始`,
+      urgency: startDays <= 3 ? 'soon' : 'normal',
+    };
   }
 
   if (absMin < 60) {
@@ -94,9 +138,19 @@ export function groupTasksIntoTimeline(
     }
 
     const due = new Date(t.dueAt);
+    const start = t.startAt ? new Date(t.startAt) : null;
+    const isOngoingRange =
+      start !== null &&
+      !Number.isNaN(start.getTime()) &&
+      start.getTime() <= now.getTime() &&
+      due.getTime() >= now.getTime();
+
     if (due.getTime() < now.getTime()) {
       overdue.push(t);
-    } else if (due.getTime() >= todayStart.getTime() && due.getTime() < tomorrowStart.getTime()) {
+    } else if (
+      isOngoingRange ||
+      (due.getTime() >= todayStart.getTime() && due.getTime() < tomorrowStart.getTime())
+    ) {
       today.push(t);
     } else if (
       due.getTime() >= tomorrowStart.getTime() &&

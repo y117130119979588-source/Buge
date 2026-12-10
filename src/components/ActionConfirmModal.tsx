@@ -15,7 +15,7 @@ import { useAppStore } from '../store/AppContext.tsx';
 import type { AIAction } from '../domain/types.ts';
 import {
   buildTaskDiffFields,
-  formatReadableDateTime,
+  formatTaskTimeRange,
 } from '../domain/taskDiff.ts';
 
 export function ActionConfirmModal() {
@@ -68,9 +68,25 @@ export function ActionConfirmModal() {
       prev.map((act, i) => {
         if (i !== idx) return act;
         if (act.type === 'CREATE_TASK') {
-          const cur = new Date(act.task.dueAt);
-          const next = new Date(cur.getTime() + deltaHours * 3600 * 1000);
-          return { ...act, task: { ...act.task, dueAt: next.toISOString() } };
+          const curDue = new Date(act.task.dueAt);
+          const nextDue = new Date(curDue.getTime() + deltaHours * 3600 * 1000);
+          let nextStart = act.task.startAt;
+          if (act.task.startAt) {
+            const curStart = new Date(act.task.startAt);
+            if (!Number.isNaN(curStart.getTime())) {
+              nextStart = new Date(
+                curStart.getTime() + deltaHours * 3600 * 1000
+              ).toISOString();
+            }
+          }
+          return {
+            ...act,
+            task: {
+              ...act.task,
+              startAt: nextStart,
+              dueAt: nextDue.toISOString(),
+            },
+          };
         }
         if (act.type === 'UPDATE_TASK' && act.patch.dueAt) {
           const cur = new Date(act.patch.dueAt);
@@ -339,7 +355,8 @@ export function ActionConfirmModal() {
                         color={THEME.primary}
                       />
                       <Text style={styles.duePreviewText}>
-                        截止：{formatReadableDateTime(act.task.dueAt)}
+                        {act.task.startAt ? '时段：' : '截止：'}
+                        {formatTaskTimeRange(act.task.startAt, act.task.dueAt)}
                       </Text>
                     </View>
 
