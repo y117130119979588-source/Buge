@@ -65,6 +65,7 @@ type StorageMode = 'uninitialized' | 'sqlite' | 'json_file';
 let storageMode: StorageMode = 'uninitialized';
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let jsonCache: FullBackupPayload | null = null;
+let initPromise: Promise<StorageMode> | null = null;
 
 async function loadJsonStore(): Promise<FullBackupPayload> {
   if (jsonCache) return jsonCache;
@@ -117,33 +118,46 @@ async function persistJsonStore(store: FullBackupPayload): Promise<void> {
 
 async function initEngine(): Promise<StorageMode> {
   if (storageMode !== 'uninitialized') return storageMode;
+  if (initPromise) return initPromise;
 
-  // Attempt 1: Native SQLite (default directory, then Paths.document directory)
-  try {
-    const db = await SQLite.openDatabaseAsync(DB_NAME);
-    await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    await migrateDb(db);
-    await ensureDefaultSemesterSqlite(db);
-    dbInstance = db;
-    storageMode = 'sqlite';
-    return storageMode;
-  } catch {
+  initPromise = (async (): Promise<StorageMode> => {
+    // Attempt 1: Native SQLite (default directory, then Paths.document directory)
     try {
-      const docDirPath = Paths.document.uri.replace(/^file:\/\//, '').replace(/\/+$/, '');
-      const db = await SQLite.openDatabaseAsync(DB_NAME, undefined, docDirPath);
-      await db.execAsync('PRAGMA foreign_keys = ON;');
+      const db = await SQLite.openDatabaseAsync(DB_NAME);
+      await db.execAsync(
+        'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;'
+      );
       await migrateDb(db);
       await ensureDefaultSemesterSqlite(db);
       dbInstance = db;
       storageMode = 'sqlite';
       return storageMode;
     } catch {
-      // Seamless fallback to persistent JSON file engine via expo-file-system
-      await loadJsonStore();
-      storageMode = 'json_file';
-      return storageMode;
+      try {
+        const docDirPath = Paths.document.uri
+          .replace(/^file:\/\//, '')
+          .replace(/\/+$/, '');
+        const db = await SQLite.openDatabaseAsync(
+          DB_NAME,
+          undefined,
+          docDirPath
+        );
+        await db.execAsync('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+        await migrateDb(db);
+        await ensureDefaultSemesterSqlite(db);
+        dbInstance = db;
+        storageMode = 'sqlite';
+        return storageMode;
+      } catch {
+        // Seamless fallback to persistent JSON file engine via expo-file-system
+        await loadJsonStore();
+        storageMode = 'json_file';
+        return storageMode;
+      }
     }
-  }
+  })();
+
+  return initPromise;
 }
 
 async function getSqliteDb(): Promise<SQLite.SQLiteDatabase | null> {
