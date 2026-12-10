@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { File } from 'expo-file-system';
 import type {
   AIActionEnvelope,
   AIProviderConfig,
@@ -544,15 +545,107 @@ export async function analyzeWithMultimodalAI(
   return extractAndValidateAIEnvelope(rawReply, now);
 }
 
+function buildMultipartAudioBody(
+  audioBytes: Uint8Array,
+  filename: string,
+  mimeType: string,
+  model: string,
+  boundary: string
+): ArrayBuffer {
+  const enc = new TextEncoder();
+  const part1 = enc.encode(
+    `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
+      `Content-Type: ${mimeType}\r\n\r\n`
+  );
+  const part2 = enc.encode(
+    `\r\n--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="model"\r\n\r\n` +
+      `${model}\r\n` +
+      `--${boundary}--\r\n`
+  );
+  const buffer = new ArrayBuffer(part1.length + audioBytes.length + part2.length);
+  const combined = new Uint8Array(buffer);
+  combined.set(part1, 0);
+  combined.set(audioBytes, part1.length);
+  combined.set(part2, part1.length + audioBytes.length);
+  return buffer;
+}
+
 /**
- * Cloud ASR voice transcription using OpenAI-compatible /audio/transcriptions
- * Works out-of-the-box with SiliconFlow's free FunAudioLLM/SenseVoiceSmall!
+ * Cloud ASR voice transcription:
+ * 1) If user uses Gemini and hasn't provided a separate sk-... SiliconFlow ASR key,
+ *    transcribes directly with Gemini native multimodal audio (zero extra key needed!).
+ * 2) Otherwise uploads raw multipart/form-data bytes to OpenAI-compatible /audio/transcriptions
+ *    (avoids Expo SDK 58 "Unsupported FormDataPart implementation" error on { uri } objects).
  */
 export async function transcribeVoiceAudio(
   config: AIProviderConfig,
   audioUri: string
 ): Promise<string> {
-  const asrKey = config.asrApiKey.trim() || config.apiKey.trim();
+  const customAsrKey = config.asrApiKey.trim();
+  const mainKey = config.apiKey.trim();
+  const audioFile = new File(audioUri);
+
+  // Route 1: Native Gemini audio transcription when using Gemini without a separate sk-... ASR key
+  if (
+    config.presetId === 'gemini' &&
+    mainKey &&
+    (!customAsrKey || !customAsrKey.startsWith('sk-'))
+  ) {
+    const audioBase64 = await audioFile.base64();
+    const geminiModel = (config.visionModel || config.textModel || 'gemini-3.5-flash').trim();
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      geminiModel
+    )}:generateContent?key=${encodeURIComponent(mainKey)}`;
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: '请把这段中文/英文语音精确转写为纯文本，只输出说话内容本身，不要加任何说明或引号。',
+              },
+              {
+                inlineData: {
+                  mimeType: 'audio/mp4',
+                  data: audioBase64,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    if (!resp.ok) {
+      const errBody = await resp.text().catch(() => '');
+      throw new Error(
+        `Gemini 语音识别失败 (HTTP ${resp.status})：${errBody.slice(0, 140) || '请检查网络连接或 API Key'}`
+      );
+    }
+
+    const data = (await resp.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const text = (
+      data.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text ?? '')
+        .join('') ?? ''
+    ).trim();
+    if (!text) {
+      throw new Error('没有听清楚语音内容，请靠近麦克风再说一次');
+    }
+    return text;
+  }
+
+  // Route 2: Standard OpenAI-compatible /audio/transcriptions (SiliconFlow SenseVoiceSmall, Whisper, etc.)
+  const asrKey = customAsrKey || mainKey;
   const asrBase = (config.asrBaseUrl.trim() || 'https://api.siliconflow.cn/v1').replace(
     /\/+$/,
     ''
@@ -565,20 +658,23 @@ export async function transcribeVoiceAudio(
     );
   }
 
-  const formData = new FormData();
-  formData.append('file', {
-    uri: audioUri,
-    name: 'voice_command.m4a',
-    type: 'audio/m4a',
-  } as unknown as Blob);
-  formData.append('model', asrModel);
+  const audioBytes = await audioFile.bytes();
+  const boundary = `----BugeAudioBoundary${Date.now()}`;
+  const multipartBody = buildMultipartAudioBody(
+    audioBytes,
+    'voice_command.m4a',
+    'audio/mp4',
+    asrModel,
+    boundary
+  );
 
   const response = await fetch(`${asrBase}/audio/transcriptions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${asrKey}`,
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
     },
-    body: formData,
+    body: multipartBody,
   });
 
   if (!response.ok) {
