@@ -1,0 +1,623 @@
+import * as SecureStore from 'expo-secure-store';
+import type {
+  AIActionEnvelope,
+  AIProviderConfig,
+  AIProviderPresetId,
+  SemesterConfig,
+  TaskItem,
+} from '../domain/types.ts';
+import { extractAndValidateAIEnvelope } from '../domain/aiJsonParser.ts';
+import { getCurrentAcademicWeek } from '../domain/timetableMath.ts';
+
+const AI_CONFIG_STORE_KEY = 'campus_ai_provider_config_v1';
+
+export interface ProviderPresetMeta {
+  id: AIProviderPresetId;
+  name: string;
+  subtitle: string;
+  baseUrl: string;
+  visionModel: string;
+  textModel: string;
+  supportsVision: boolean;
+}
+
+export const AI_PROVIDER_PRESETS: ProviderPresetMeta[] = [
+  {
+    id: 'gemini',
+    name: 'Google AI Studio · Gemini (免费额度高)',
+    subtitle: 'gemini-3.5-flash-lite 图文/课表/闹钟全能；识别时需开梯子',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    visionModel: 'gemini-3.5-flash-lite',
+    textModel: 'gemini-3.5-flash-lite',
+    supportsVision: true,
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 BigModel · GLM-4V-Flash (国内永久免费)',
+    subtitle: '官方长期免费看图与文本，手机不开梯子国内直连',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    visionModel: 'glm-4v-flash',
+    textModel: 'glm-4-flash',
+    supportsVision: true,
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek 官方 (国内直连 · 纯文本/闹钟)',
+    subtitle: '粘贴群通知排期与定闹钟极强；纯文本模型不支持直接传截图',
+    baseUrl: 'https://api.deepseek.com/v1',
+    visionModel: 'deepseek-chat',
+    textModel: 'deepseek-chat',
+    supportsVision: false,
+  },
+  {
+    id: 'dashscope',
+    name: '阿里百炼 · 通义千问 Qwen-VL',
+    subtitle: '国内直连极稳，Qwen-VL 识图与课表表格精度高',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    visionModel: 'qwen-vl-max-latest',
+    textModel: 'qwen-plus',
+    supportsVision: true,
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow',
+    subtitle: '含 Qwen2.5-VL 视觉模型 + 免费 SenseVoice 极速语音转写',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    visionModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
+    textModel: 'Qwen/Qwen2.5-72B-Instruct',
+    supportsVision: true,
+  },
+  {
+    id: 'doubao',
+    name: '火山引擎 · 豆包视觉大模型',
+    subtitle: '字节跳动方舟平台，支持填模型名或接入点 ep-xxxx',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    visionModel: 'doubao-1-5-vision-pro-32k-250115',
+    textModel: 'doubao-1-5-pro-32k-250115',
+    supportsVision: true,
+  },
+  {
+    id: 'custom',
+    name: '自定义 OpenAI 兼容接口',
+    subtitle: '可填任意中转站或私有部署 OpenAI 兼容地址',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    visionModel: 'gemini-3.5-flash-lite',
+    textModel: 'gemini-3.5-flash-lite',
+    supportsVision: true,
+  },
+];
+
+export function getDefaultAIConfig(): AIProviderConfig {
+  const preset = AI_PROVIDER_PRESETS[0];
+  return {
+    presetId: preset.id,
+    baseUrl: preset.baseUrl,
+    apiKey: '',
+    visionModel: preset.visionModel,
+    textModel: preset.textModel,
+    asrBaseUrl: 'https://api.siliconflow.cn/v1',
+    asrApiKey: '',
+    asrModel: 'FunAudioLLM/SenseVoiceSmall',
+    profiles: {},
+  };
+}
+
+export async function loadAIConfig(): Promise<AIProviderConfig> {
+  try {
+    const raw = await SecureStore.getItemAsync(AI_CONFIG_STORE_KEY);
+    if (!raw) return getDefaultAIConfig();
+    const merged: AIProviderConfig = {
+      ...getDefaultAIConfig(),
+      ...(JSON.parse(raw) as Partial<AIProviderConfig>),
+    };
+    const upgradeModel = (m: string) =>
+      m.trim() === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : m;
+
+    merged.visionModel = upgradeModel(merged.visionModel);
+    merged.textModel = upgradeModel(merged.textModel);
+
+    const profiles = { ...(merged.profiles ?? {}) };
+    if (profiles.gemini) {
+      profiles.gemini = {
+        ...profiles.gemini,
+        visionModel: upgradeModel(profiles.gemini.visionModel),
+        textModel: upgradeModel(profiles.gemini.textModel),
+      };
+    }
+    if (!profiles[merged.presetId] && merged.apiKey) {
+      profiles[merged.presetId] = {
+        baseUrl: merged.baseUrl,
+        apiKey: merged.apiKey,
+        visionModel: merged.visionModel,
+        textModel: merged.textModel,
+      };
+    }
+    return { ...merged, profiles };
+  } catch {
+    return getDefaultAIConfig();
+  }
+}
+
+export async function saveAIConfig(config: AIProviderConfig): Promise<void> {
+  const normalized: AIProviderConfig = {
+    ...config,
+    profiles: {
+      ...(config.profiles ?? {}),
+      [config.presetId]: {
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+        visionModel: config.visionModel,
+        textModel: config.textModel,
+      },
+    },
+  };
+  await SecureStore.setItemAsync(AI_CONFIG_STORE_KEY, JSON.stringify(normalized));
+}
+
+export type ParseIntentHint = 'auto' | 'timetable' | 'bell_schedule' | 'alarm';
+
+export interface MultimodalAnalyzeInput {
+  text?: string;
+  imageBase64?: string;
+  imagesBase64?: string[];
+  imageMimeType?: string;
+  hint?: ParseIntentHint;
+  activeTasks: TaskItem[];
+  semester: SemesterConfig;
+  now?: Date;
+  signal?: AbortSignal;
+}
+
+function buildSystemPrompt(
+  activeTasks: TaskItem[],
+  semester: SemesterConfig,
+  hint: ParseIntentHint,
+  now: Date
+): string {
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const currentWeek = getCurrentAcademicWeek(now, semester.firstMondayDate);
+  const localNowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')} (${weekdays[now.getDay()]}, 当前为第 ${currentWeek} 教学周, 第1周周一为 ${
+    semester.firstMondayDate
+  })`;
+
+  const compactTasks = activeTasks
+    .filter((t) => t.status !== 'done')
+    .slice(0, 35)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      courseName: t.courseName,
+      dueAt: t.dueAt,
+      location: t.location,
+      notes: t.notes.slice(0, 80),
+    }));
+
+  const bellSummary = semester.bellSchedule
+    .map((b) => `第${b.period}节:${b.startTime}-${b.endTime}`)
+    .join(', ');
+
+  return `你是一名专为中国大学生服务的智能日程、课表与闹钟管家 AI。
+当前本地精确时间：${localNowStr}
+学校每节课作息时间表：${bellSummary}
+用户操作模式提示：${hint}
+
+【当前本地未完成的已有 DDL 事项列表（用于判断是否属于已有事项的变更/顺延/改教室）】：
+${JSON.stringify(compactTasks)}
+
+请仔细分析用户发来的文字或截图（微信/QQ群通知、教务通知、课表照片、口头闹钟指令），**只输出严格合法的 JSON 对象**（不要输出多余解释），结构如下：
+{
+  "summary": "简短中文总结识别结果",
+  "actions": [
+    // 1. 新建 DDL / 作业 / 考试 / 活动日程：
+    {
+      "type": "CREATE_TASK",
+      "task": {
+        "title": "高数第三章作业",
+        "courseName": "高等数学",
+        "dueAt": "2026-12-12T23:59:00+08:00", // 必须带 +08:00 时区的完整 ISO 时间；若只说某天未说几点，默认当天 23:59:00+08:00；若说第N节课前，结合上方作息表计算
+        "location": "学习通 / 教三-201",
+        "priority": "high" | "medium" | "low",
+        "notes": "补充要求说明",
+        "remindOffsetsMin": [1440, 180, 30]
+      }
+    },
+    // 2. 更新/顺延/修改已有事项（当消息明显是对上方已有 DDL 列表中某一项的延期、提前、改地点、补充要求或已完成时，必须优先使用 UPDATE_TASK 并填入对应 targetTaskId）：
+    {
+      "type": "UPDATE_TASK",
+      "targetTaskId": "匹配到的已有事项 id",
+      "confidence": 0.95,
+      "reason": "群消息通知大物实验报告顺延至下周二晚10点并改交实验楼402",
+      "patch": {
+        "dueAt": "2026-12-15T22:00:00+08:00",
+        "location": "实验楼402"
+      }
+    },
+    // 3. 定手机系统闹钟（当用户说“定个闹钟”、“明早7点半叫我起床”、“下午两点定闹钟抢课”或 hint="alarm" 时）：
+    {
+      "type": "SET_ALARM",
+      "alarm": {
+        "hour": 7,
+        "minute": 30,
+        "label": "起床抢体育课",
+        "isoDaysOfWeek": [], // 单次闹钟填 []；若说每周一三五填 [1,3,5]，其中 1=周一 ... 7=周日
+        "skipUi": true
+      }
+    },
+    // 4. 课表图片解析（当图片是大学课程表，或 hint="timetable" 时，完整提取所有格子里的课程；若同一格有单双周或分段周两门课，拆成两条记录）：
+    // 【重要】：如果课表截图左侧时间轴或格子里印有每小节的精确上下课时间（如 第1节 08:20-09:05、第2节 09:15-10:00 等），必须同时在 actions 数组里额外输出一个 PARSE_BELL_SCHEDULE 动作来同步学校真实作息时间！
+    {
+      "type": "PARSE_TIMETABLE",
+      "courses": [
+        {
+          "name": "高等数学A",
+          "teacher": "张老师",
+          "classroom": "教三-201",
+          "dayOfWeek": 1, // 1=周一 ... 7=周日
+          "startPeriod": 1, // 开始节次 1..12
+          "endPeriod": 2,   // 结束节次 1..12
+          "weekExpr": "1-16周" // 如 "1-16周", "1-15单周", "2-16双周", "1-8,10-14周"
+        }
+      ]
+    },
+    // 5. 学校作息时间表解析（只要课表截图左侧或作息表图片里出现了每节课的具体起止时间，务必输出此项；若图里只标了大节如 1-2节 08:20-10:00，请按每节45分钟或均分推算出第1节与第2节时间）：
+    {
+      "type": "PARSE_BELL_SCHEDULE",
+      "periods": [
+        { "period": 1, "startTime": "08:20", "endTime": "09:05" },
+        { "period": 2, "startTime": "09:15", "endTime": "10:00" }
+      ]
+    }
+  ]
+}`;
+}
+
+export async function analyzeWithMultimodalAI(
+  config: AIProviderConfig,
+  input: MultimodalAnalyzeInput
+): Promise<AIActionEnvelope> {
+  if (!config.apiKey.trim()) {
+    throw new Error('MISSING_API_KEY');
+  }
+
+  const now = input.now ?? new Date();
+  const hint = input.hint ?? 'auto';
+  const allImages: string[] = [
+    ...(input.imagesBase64 ?? []),
+    ...(input.imageBase64 ? [input.imageBase64] : []),
+  ].filter(Boolean);
+  const hasImage = allImages.length > 0;
+
+  const presetMeta = AI_PROVIDER_PRESETS.find((p) => p.id === config.presetId);
+  if (hasImage && presetMeta && !presetMeta.supportsVision) {
+    throw new Error(
+      `当前选择的「${presetMeta.name}」不支持图片识别，请在设置中切换为 Gemini、智谱 GLM-4V-Flash 或通义千问 Qwen-VL`
+    );
+  }
+
+  const model = hasImage ? config.visionModel.trim() : config.textModel.trim();
+  const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const systemPrompt = buildSystemPrompt(
+    input.activeTasks,
+    input.semester,
+    hint,
+    now
+  );
+
+  const userContent: Array<Record<string, unknown>> = [];
+  if (hasImage) {
+    const mime = input.imageMimeType || 'image/jpeg';
+    for (const imgB64 of allImages) {
+      userContent.push({
+        type: 'image_url',
+        image_url: {
+          url: `data:${mime};base64,${imgB64}`,
+        },
+      });
+    }
+  }
+
+  const multiImageNote =
+    allImages.length > 1
+      ? `\n（提示：以上共 ${allImages.length} 张图片，可能是同一张长截屏自上而下的高清分段切片且相邻有轻微重叠，请完整通读所有切片并自动去重合并，不要遗漏顶部或底部内容。）`
+      : '';
+
+  const textInstruction =
+    (input.text?.trim() ||
+      (hint === 'timetable'
+        ? '请把这些大学课表图片完整解析为 PARSE_TIMETABLE JSON 数据；如果图左侧或格子里有具体上下课时间（如 08:20-09:05），请同时在 actions 中输出 PARSE_BELL_SCHEDULE 同步每小节的真实时间。'
+        : hint === 'bell_schedule'
+        ? '请把这张学校作息时间表解析为 PARSE_BELL_SCHEDULE JSON 数据。'
+        : '请识别图中所有通知、DDL变更、日程或闹钟信息，并输出标准 JSON。')) +
+    multiImageNote;
+
+  userContent.push({
+    type: 'text',
+    text: textInstruction,
+  });
+
+  const payload = {
+    model,
+    temperature: 0.1,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: hasImage ? userContent : textInstruction,
+      },
+    ],
+  };
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 45000);
+
+  const onExternalAbort = () => controller.abort();
+  if (input.signal) {
+    if (input.signal.aborted) {
+      clearTimeout(timeoutId);
+      throw new Error('已取消本次 AI 识别');
+    }
+    input.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey.trim()}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(
+        'AI 请求超过 45 秒未响应（可能是梯子断流、图片过大或模型拥堵），已自动停止。请检查网络后重试。'
+      );
+    }
+    if (controller.signal.aborted) {
+      throw new Error('已取消本次 AI 识别');
+    }
+    throw new Error(
+      `网络连接失败：${err instanceof Error ? err.message : '请检查手机网络或梯子状态'}`
+    );
+  } finally {
+    clearTimeout(timeoutId);
+    if (input.signal) {
+      input.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(
+      `AI 接口请求失败 (HTTP ${response.status})：${errText.slice(0, 180) || '请检查 API Key 和模型名称是否正确'}`
+    );
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const rawReply = data.choices?.[0]?.message?.content ?? '';
+  return extractAndValidateAIEnvelope(rawReply, now);
+}
+
+/**
+ * Cloud ASR voice transcription using OpenAI-compatible /audio/transcriptions
+ * Works out-of-the-box with SiliconFlow's free FunAudioLLM/SenseVoiceSmall!
+ */
+export async function transcribeVoiceAudio(
+  config: AIProviderConfig,
+  audioUri: string
+): Promise<string> {
+  const asrKey = config.asrApiKey.trim() || config.apiKey.trim();
+  const asrBase = (config.asrBaseUrl.trim() || 'https://api.siliconflow.cn/v1').replace(
+    /\/+$/,
+    ''
+  );
+  const asrModel = config.asrModel.trim() || 'FunAudioLLM/SenseVoiceSmall';
+
+  if (!asrKey) {
+    throw new Error(
+      '语音转文字需要先在「设置」里填写语音 API Key（推荐使用硅基流动免费 Key，支持 SenseVoiceSmall 秒级中文识别）'
+    );
+  }
+
+  const formData = new FormData();
+  formData.append('file', {
+    uri: audioUri,
+    name: 'voice_command.m4a',
+    type: 'audio/m4a',
+  } as unknown as Blob);
+  formData.append('model', asrModel);
+
+  const response = await fetch(`${asrBase}/audio/transcriptions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${asrKey}`,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const errBody = await response.text().catch(() => '');
+    throw new Error(
+      `语音识别失败 (HTTP ${response.status})：${errBody.slice(0, 140) || '请检查语音识别接口 Key（可在设置中填入硅基流动 Key）'}`
+    );
+  }
+
+  const json = (await response.json()) as { text?: string };
+  const text = (json.text ?? '').trim();
+  if (!text) {
+    throw new Error('没有听清楚语音内容，请靠近麦克风再说一次');
+  }
+  return text;
+}
+
+/**
+ * Zero-key offline interactive demo generator so the user can test-drive
+ * Diff Confirmation Cards, Timetable Grid Preview, and True System Alarms immediately!
+ */
+export function buildInteractiveDemoEnvelope(
+  mode: 'ddl_and_diff' | 'timetable' | 'alarm',
+  existingTasks: TaskItem[],
+  now = new Date()
+): AIActionEnvelope {
+  if (mode === 'alarm') {
+    const nextTime = new Date(now.getTime() + 10 * 60 * 1000);
+    return {
+      summary: `演示：已为您准备 ${String(nextTime.getHours()).padStart(2, '0')}:${String(
+        nextTime.getMinutes()
+      ).padStart(2, '0')} 的系统真闹钟`,
+      actions: [
+        {
+          type: 'SET_ALARM',
+          alarm: {
+            hour: nextTime.getHours(),
+            minute: nextTime.getMinutes(),
+            label: '抢通识选修课（测试闹钟）',
+            isoDaysOfWeek: [],
+            skipUi: true,
+          },
+        },
+      ],
+    };
+  }
+
+  if (mode === 'timetable') {
+    return extractAndValidateAIEnvelope(
+      JSON.stringify({
+        summary: '演示：从教务课表截图中识别出 5 门典型大学课程（含单双周）',
+        actions: [
+          {
+            type: 'PARSE_TIMETABLE',
+            courses: [
+              {
+                name: '高等数学A',
+                teacher: '张明远',
+                classroom: '教三-201',
+                dayOfWeek: 1,
+                startPeriod: 1,
+                endPeriod: 2,
+                weekExpr: '1-16周',
+              },
+              {
+                name: '数据结构与算法',
+                teacher: '陈思源',
+                classroom: '信科楼-304',
+                dayOfWeek: 2,
+                startPeriod: 3,
+                endPeriod: 4,
+                weekExpr: '1-16周',
+              },
+              {
+                name: '大学英语(三)',
+                teacher: '林婉清',
+                classroom: '外语楼-108',
+                dayOfWeek: 3,
+                startPeriod: 1,
+                endPeriod: 2,
+                weekExpr: '1-16周',
+              },
+              {
+                name: '大学物理实验',
+                teacher: '王建国',
+                classroom: '理学实验楼-402',
+                dayOfWeek: 3,
+                startPeriod: 5,
+                endPeriod: 6,
+                weekExpr: '1-15单周',
+              },
+              {
+                name: '形势与政策',
+                teacher: '赵老师',
+                classroom: '大礼堂-B102',
+                dayOfWeek: 5,
+                startPeriod: 7,
+                endPeriod: 8,
+                weekExpr: '2-16双周',
+              },
+            ],
+          },
+        ],
+      }),
+      now
+    );
+  }
+
+  const firstActive = existingTasks.find((t) => t.status !== 'done');
+  const tomorrow = new Date(now.getTime() + 28 * 60 * 60 * 1000);
+  tomorrow.setHours(22, 0, 0, 0);
+  const postponed = new Date(now.getTime() + 96 * 60 * 60 * 1000);
+  postponed.setHours(23, 59, 0, 0);
+
+  if (firstActive) {
+    return {
+      summary: `演示：识别到「${firstActive.title}」截止时间变更 + 1 项新 DDL`,
+      actions: [
+        {
+          type: 'UPDATE_TASK',
+          targetTaskId: firstActive.id,
+          confidence: 0.96,
+          reason: `模拟群聊新通知：「${firstActive.title}」顺延并更改提交要求`,
+          patch: {
+            dueAt: postponed.toISOString(),
+            location: '教三-201 课代表处（附电子版发学习通）',
+            priority: 'high',
+          },
+        },
+        {
+          type: 'CREATE_TASK',
+          task: {
+            title: '期末小组汇报 PPT 终稿提交',
+            courseName: '数据结构与算法',
+            dueAt: tomorrow.toISOString(),
+            location: '课程学习通作业区',
+            priority: 'high',
+            notes: '命名格式：组号+姓名+题目.pdf',
+            remindOffsetsMin: [1440, 180, 30],
+          },
+        },
+      ],
+    };
+  }
+
+  return {
+    summary: '演示：识别到 2 项大学 DDL 事项（创建后再次点击演示即可体验“变更对比卡片”）',
+    actions: [
+      {
+        type: 'CREATE_TASK',
+        task: {
+          title: '高等数学第三章课后习题',
+          courseName: '高等数学A',
+          dueAt: tomorrow.toISOString(),
+          location: '周五早八课前交课代表',
+          priority: 'high',
+          notes: 'P86 第 3、5、8、12 题写清过程',
+          remindOffsetsMin: [1440, 180, 30],
+        },
+      },
+      {
+        type: 'CREATE_TASK',
+        task: {
+          title: '大学物理实验预习报告',
+          courseName: '大学物理实验',
+          dueAt: postponed.toISOString(),
+          location: '理学实验楼-402',
+          priority: 'medium',
+          notes: '需提前画好数据记录表格',
+          remindOffsetsMin: [1440, 180],
+        },
+      },
+    ],
+  };
+}

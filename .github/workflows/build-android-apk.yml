@@ -1,0 +1,71 @@
+name: Build & Release Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_GITHUB_REPO: ${{ github.repository }}
+      EXPO_PUBLIC_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests & typecheck
+        run: |
+          npm test
+          npm run typecheck
+
+      - name: Generate native Android project (Expo Prebuild)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build Release APK with Gradle
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare versioned APK file
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk "buge-v1.0.${{ github.run_number }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: buge-v1.0.${{ github.run_number }}-apk
+          path: buge-v1.0.${{ github.run_number }}.apk
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: 不鸽 v1.0.${{ github.run_number }}
+          body: |
+            自动构建版本 #${{ github.run_number }}
+            最新提交：${{ github.event.head_commit.message || '手动触发构建' }}
+            下载下方 `.apk` 直接覆盖安装即可，本地课表、DDL、资料库与 API Key 全保留。
+          files: buge-v1.0.${{ github.run_number }}.apk

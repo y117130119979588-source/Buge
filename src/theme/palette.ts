@@ -1,0 +1,22 @@
+export const THEME = {
+  bg: '#F6F8FB',
+  surface: '#FFFFFF',
+  surfaceSubtle: '#EEF2F8',
+  surfaceAccent: '#EEF2FF',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#94A3B8',
+  primary: '#4F46E5', // Crisp Indigo
+  primarySoft: '#E0E7FF',
+  primaryDark: '#3730A3',
+  success: '#059669',
+  successSoft: '#D1FAE5',
+  warning: '#D97706',
+  warningSoft: '#FEF3C7',
+  danger: '#DC2626',
+  dangerSoft: '#FEE2E2',
+  teal: '#0D9488',
+  tealSoft: '#CCFBF1',
+};
