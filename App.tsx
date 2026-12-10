@@ -370,8 +370,10 @@ function MainShell() {
                   setDownloadingUpdate(true);
                   setDownloadStatusText('正在连接国内加速通道...');
                   try {
-                    await downloadAndInstallApkInApp(target, (msg) =>
-                      setDownloadStatusText(msg)
+                    await downloadAndInstallApkInApp(
+                      target,
+                      (msg) => setDownloadStatusText(msg),
+                      'domestic'
                     );
                     setAvailableUpdate(null);
                   } catch (err) {
@@ -387,9 +389,50 @@ function MainShell() {
                 <Text style={styles.updatePrimaryBtnText}>
                   {downloadingUpdate
                     ? downloadStatusText || '正在高速下载更新...'
-                    : `🚀 国内免梯子一键更新 (${availableUpdate.latestTag})`}
+                    : `🚀 国内免梯子通道更新 (${availableUpdate.latestTag})`}
                 </Text>
               </Pressable>
+              {!downloadingUpdate ? (
+                <Pressable
+                  style={[
+                    styles.updateGhostBtn,
+                    {
+                      flex: 0,
+                      borderWidth: 1,
+                      borderColor: theme.borderStrong,
+                    },
+                  ]}
+                  onPress={async () => {
+                    const target = availableUpdate;
+                    setDownloadingUpdate(true);
+                    setDownloadStatusText('正在连接国外 GitHub 官方直连通道...');
+                    try {
+                      await downloadAndInstallApkInApp(
+                        target,
+                        (msg) => setDownloadStatusText(msg),
+                        'global'
+                      );
+                      setAvailableUpdate(null);
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : '下载更新失败'
+                      );
+                    } finally {
+                      setDownloadingUpdate(false);
+                      setDownloadStatusText('');
+                    }
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.updateGhostBtnText,
+                      { color: theme.primary },
+                    ]}
+                  >
+                    🌐 国外 GitHub 官方直连通道（开梯子推荐）
+                  </Text>
+                </Pressable>
+              ) : null}
               <View style={styles.updateSecondaryRow}>
                 <Pressable
                   style={styles.updateGhostBtn}

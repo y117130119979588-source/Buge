@@ -210,24 +210,32 @@ export async function checkGithubLatestRelease(
   };
 }
 
+export type UpdateDownloadChannel = 'domestic' | 'global';
+
 /**
- * Downloads the APK directly inside the app via domestic GitHub mirrors (no VPN needed,
- * no phone browser ads) and immediately opens Android's native PackageInstaller ("更新 不鸽").
+ * Downloads the APK directly inside the app via user-selected channel
+ * ('domestic' = domestic GitHub mirrors first, 'global' = GitHub direct first)
+ * and immediately opens Android's native PackageInstaller ("更新 不鸽").
  * Android enforces APK signature verification on overwrite install so mirrors cannot tamper.
  */
 export async function downloadAndInstallApkInApp(
   update: GithubUpdateCheckResult,
-  onStatus?: (statusText: string) => void
+  onStatus?: (statusText: string) => void,
+  channel: UpdateDownloadChannel = 'domestic'
 ): Promise<void> {
   if (Platform.OS !== 'android') {
     await Linking.openURL(update.releasePageUrl);
     return;
   }
 
+  const domesticMirrors = (update.acceleratedApkUrls ?? []).filter(
+    (u) => u && u !== update.apkDownloadUrl
+  );
+  const directUrl = update.apkDownloadUrl;
   const urls =
-    update.acceleratedApkUrls && update.acceleratedApkUrls.length > 0
-      ? update.acceleratedApkUrls
-      : [update.apkDownloadUrl];
+    channel === 'global'
+      ? Array.from(new Set([directUrl, ...domesticMirrors].filter(Boolean)))
+      : Array.from(new Set([...domesticMirrors, directUrl].filter(Boolean)));
 
   const safeTag = update.latestTag.replace(/[^\w.\-]/g, '_') || 'latest';
   const destFile = new File(Paths.cache, `buge_update_${safeTag}.apk`);
@@ -235,11 +243,11 @@ export async function downloadAndInstallApkInApp(
   let downloaded: File | null = null;
   for (let i = 0; i < urls.length; i += 1) {
     const url = urls[i];
-    const isMirror = i < urls.length - 1 && urls.length > 1;
+    const isMirror = url !== directUrl;
     onStatus?.(
       isMirror
-        ? `正在通过国内加速通道 ${i + 1} 下载安装包（免梯子）...`
-        : '正在通过 GitHub 官方通道下载安装包...'
+        ? `正在通过国内加速通道下载安装包（免梯子）...`
+        : '正在通过国外 GitHub 官方直连通道下载...'
     );
     try {
       if (destFile.exists) {
@@ -254,12 +262,12 @@ export async function downloadAndInstallApkInApp(
         break;
       }
     } catch {
-      // Automatically fall through to next mirror or direct GitHub URL
+      // Automatically fall through to fallback channel
     }
   }
 
   if (!downloaded) {
-    onStatus?.('直下通道暂不可用，正在打开加速下载链接...');
+    onStatus?.('内置下载暂不可用，正在打开对应下载链接...');
     await Linking.openURL(urls[0] || update.apkDownloadUrl);
     return;
   }

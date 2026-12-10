@@ -1081,40 +1081,85 @@ export function SettingsScreen() {
               </Text>
             ) : null}
             {updateInfo.apkDownloadUrl ? (
-              <Pressable
-                style={[
-                  styles.downloadApkBtn,
-                  downloadingApk && { opacity: 0.72 },
-                ]}
-                disabled={downloadingApk}
-                onPress={async () => {
-                  setDownloadingApk(true);
-                  setApkStatusText('正在连接国内加速通道...');
-                  try {
-                    await downloadAndInstallApkInApp(updateInfo, (msg) =>
-                      setApkStatusText(msg)
-                    );
-                  } catch (err) {
-                    showToast(
-                      err instanceof Error ? err.message : '下载更新失败'
-                    );
-                  } finally {
-                    setDownloadingApk(false);
-                    setApkStatusText('');
-                  }
-                }}
-              >
-                {downloadingApk ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons name="cloud-download" size={16} color="#FFFFFF" />
-                )}
-                <Text style={styles.downloadApkBtnText}>
-                  {downloadingApk
-                    ? apkStatusText || '正在高速下载...'
-                    : `🚀 国内免梯子直接更新 (${updateInfo.latestTag})`}
-                </Text>
-              </Pressable>
+              <View style={{ gap: 8 }}>
+                <Pressable
+                  style={[
+                    styles.downloadApkBtn,
+                    downloadingApk && { opacity: 0.72 },
+                  ]}
+                  disabled={downloadingApk}
+                  onPress={async () => {
+                    setDownloadingApk(true);
+                    setApkStatusText('正在连接国内加速通道...');
+                    try {
+                      await downloadAndInstallApkInApp(
+                        updateInfo,
+                        (msg) => setApkStatusText(msg),
+                        'domestic'
+                      );
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : '下载更新失败'
+                      );
+                    } finally {
+                      setDownloadingApk(false);
+                      setApkStatusText('');
+                    }
+                  }}
+                >
+                  {downloadingApk ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Ionicons name="cloud-download" size={16} color="#FFFFFF" />
+                  )}
+                  <Text style={styles.downloadApkBtnText}>
+                    {downloadingApk
+                      ? apkStatusText || '正在高速下载...'
+                      : `🚀 国内免梯子通道更新 (${updateInfo.latestTag})`}
+                  </Text>
+                </Pressable>
+
+                {!downloadingApk ? (
+                  <Pressable
+                    style={[
+                      styles.downloadApkBtn,
+                      {
+                        backgroundColor: THEME.surfaceSubtle,
+                        borderWidth: 1,
+                        borderColor: THEME.borderStrong,
+                      },
+                    ]}
+                    onPress={async () => {
+                      setDownloadingApk(true);
+                      setApkStatusText('正在连接国外 GitHub 官方直连通道...');
+                      try {
+                        await downloadAndInstallApkInApp(
+                          updateInfo,
+                          (msg) => setApkStatusText(msg),
+                          'global'
+                        );
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : '下载更新失败'
+                        );
+                      } finally {
+                        setDownloadingApk(false);
+                        setApkStatusText('');
+                      }
+                    }}
+                  >
+                    <Ionicons name="globe-outline" size={16} color={THEME.primary} />
+                    <Text
+                      style={[
+                        styles.downloadApkBtnText,
+                        { color: THEME.primary },
+                      ]}
+                    >
+                      🌐 国外 GitHub 官方直连通道（开梯子推荐）
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : null}
           </View>
         ) : null}
