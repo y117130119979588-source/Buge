@@ -346,17 +346,22 @@ export function matchClassroomToBuilding(
     }
   }
 
+  const byId = (id: string) =>
+    NBU_DEFAULT_LANDMARKS.find((l) => l.id === id) ?? null;
+
   // Fuzzy zone + building number fallback (e.g. "东区4号楼509" or "北区2-110")
   if (cleaned.includes('北区')) {
-    if (/2[#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[1];
-    if (/1[#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[0];
-    if (/3[#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[2];
-    if (/球|操场|体育/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[3];
+    if (/2[#号\-]/.test(cleaned)) return byId('nbu_north_2');
+    if (/1[#号\-]/.test(cleaned)) return byId('nbu_north_1');
+    if (/3[#号\-]/.test(cleaned)) return byId('nbu_north_3');
+    if (/4[#号\-]/.test(cleaned)) return byId('nbu_north_4');
+    if (/球|操场|体育/.test(cleaned)) return byId('nbu_north_sports');
   }
   if (cleaned.includes('东区')) {
-    if (/8[#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[6];
-    if (/4[#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[4];
-    if (/[123][#号\-]/.test(cleaned)) return NBU_DEFAULT_LANDMARKS[5];
+    if (/8[#号\-]/.test(cleaned)) return byId('nbu_east_8');
+    if (/4[#号\-]/.test(cleaned)) return byId('nbu_east_4');
+    if (/[56][#号\-]/.test(cleaned)) return byId('nbu_east_5_6');
+    if (/[123][#号\-]/.test(cleaned)) return byId('nbu_east_1_3');
   }
 
   return null;
