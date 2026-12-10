@@ -3,6 +3,9 @@ import {
   ActivityIndicator,
   AppState,
   Image,
+  Linking,
+  Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -30,6 +33,15 @@ import {
   markWhatsNewSeen,
   shouldAutoShowWhatsNew,
 } from './src/components/WhatsNewAndGuideModal.tsx';
+import * as SecureStore from 'expo-secure-store';
+import {
+  checkGithubLatestRelease,
+  CURRENT_BUILD_NUMBER,
+  loadSavedGithubRepo,
+  type GithubUpdateCheckResult,
+} from './src/services/updateCheckService.ts';
+
+const SKIPPED_UPDATE_TAG_KEY = 'campus_skipped_update_tag_v1';
 import {
   checkNewClipboardNotice,
   checkRecentScreenshot,
@@ -54,6 +66,8 @@ function MainShell() {
   const [detectedCandidate, setDetectedCandidate] =
     useState<AutoDetectedCandidate | null>(null);
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
+  const [availableUpdate, setAvailableUpdate] =
+    useState<GithubUpdateCheckResult | null>(null);
   const appStateRef = useRef(AppState.currentState);
 
   useEffect(() => {
@@ -63,6 +77,26 @@ function MainShell() {
         if (show) setWhatsNewVisible(true);
       })
       .catch(() => {});
+
+    // Silent background update check on Android launch
+    if (Platform.OS === 'android' && CURRENT_BUILD_NUMBER > 0) {
+      const t = setTimeout(async () => {
+        try {
+          const [repo, skippedTag] = await Promise.all([
+            loadSavedGithubRepo(),
+            SecureStore.getItemAsync(SKIPPED_UPDATE_TAG_KEY),
+          ]);
+          if (!repo) return;
+          const res = await checkGithubLatestRelease(repo);
+          if (res.hasUpdate && res.latestTag !== skippedTag) {
+            setAvailableUpdate(res);
+          }
+        } catch {
+          // Silent on offline or rate limit
+        }
+      }, 1800);
+      return () => clearTimeout(t);
+    }
   }, [ready]);
 
   const runAutoDetectScan = useCallback(async () => {
@@ -297,6 +331,67 @@ function MainShell() {
           void markWhatsNewSeen();
         }}
       />
+
+      {/* Startup Optional Update Prompt Modal (Android) */}
+      <Modal
+        visible={Boolean(availableUpdate) && !whatsNewVisible}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setAvailableUpdate(null)}
+      >
+        <View style={styles.updateBackdrop}>
+          {availableUpdate ? (
+            <View style={styles.updateCard}>
+              <View style={styles.updateHeaderRow}>
+                <Ionicons
+                  name="cloud-download"
+                  size={20}
+                  color={theme.primary}
+                />
+                <Text style={styles.updateTitle}>
+                  发现新版本 · {availableUpdate.releaseTitle}
+                </Text>
+              </View>
+              <Text style={styles.updateBody} numberOfLines={5}>
+                {availableUpdate.releaseNotes ||
+                  '包含最新功能优化与问题修复，覆盖安装即可，课表、DDL、资料库与 API Key 全部自动保留。'}
+              </Text>
+              <Pressable
+                style={styles.updatePrimaryBtn}
+                onPress={() => {
+                  const url = availableUpdate.apkDownloadUrl;
+                  setAvailableUpdate(null);
+                  if (url) void Linking.openURL(url);
+                }}
+              >
+                <Text style={styles.updatePrimaryBtnText}>
+                  立即下载更新 ({availableUpdate.latestTag})
+                </Text>
+              </Pressable>
+              <View style={styles.updateSecondaryRow}>
+                <Pressable
+                  style={styles.updateGhostBtn}
+                  onPress={() => setAvailableUpdate(null)}
+                >
+                  <Text style={styles.updateGhostBtnText}>暂不更新</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.updateGhostBtn}
+                  onPress={() => {
+                    const tag = availableUpdate.latestTag;
+                    setAvailableUpdate(null);
+                    SecureStore.setItemAsync(SKIPPED_UPDATE_TAG_KEY, tag).catch(
+                      () => {}
+                    );
+                  }}
+                >
+                  <Text style={styles.updateGhostBtnText}>忽略此版本</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -432,6 +527,64 @@ function createStyles(THEME: ThemePalette) {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  updateBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+    justifyContent: 'center',
+    padding: 22,
+  },
+  updateCard: {
+    backgroundColor: THEME.surface,
+    borderRadius: 20,
+    padding: 18,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  updateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  updateTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: THEME.textPrimary,
+    flex: 1,
+  },
+  updateBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: THEME.textSecondary,
+  },
+  updatePrimaryBtn: {
+    backgroundColor: THEME.primary,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  updatePrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  updateSecondaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  updateGhostBtn: {
+    flex: 1,
+    backgroundColor: THEME.surfaceSubtle,
+    paddingVertical: 10,
+    borderRadius: 11,
+    alignItems: 'center',
+  },
+  updateGhostBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textSecondary,
   },
 });
 }
