@@ -147,7 +147,8 @@ function withCampusShareMainActivityBridge(config) {
         val docUri = if (action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else intent.data
         if (docUri != null) {
           val displayName = resolveDisplayName(docUri, "微信归档文件_" + System.currentTimeMillis() + ".pdf")
-          val safeFileName = "doc_" + System.currentTimeMillis() + "_" + displayName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+          val cleanBase = displayName.map { ch -> if (ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '-') ch else '_' }.joinToString("")
+          val safeFileName = "doc_" + System.currentTimeMillis() + "_" + cleanBase
           val outFile = File(cacheDir, safeFileName)
           contentResolver.openInputStream(docUri)?.use { input ->
             FileOutputStream(outFile).use { output -> input.copyTo(output) }
