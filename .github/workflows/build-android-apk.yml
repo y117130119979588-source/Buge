@@ -52,6 +52,18 @@ jobs:
         run: |
           echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > /tmp/buge-release.jks
 
+      - name: Sync version & Android versionCode from build number
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            const num = Number(process.env.EXPO_PUBLIC_BUILD_NUMBER || '1');
+            cfg.expo.version = '1.0.' + num;
+            cfg.expo.android = cfg.expo.android || {};
+            cfg.expo.android.versionCode = num;
+            fs.writeFileSync('app.json', JSON.stringify(cfg, null, 2));
+          "
+
       - name: Generate native Android project (Expo Prebuild)
         run: npx expo prebuild --platform android --no-install
 

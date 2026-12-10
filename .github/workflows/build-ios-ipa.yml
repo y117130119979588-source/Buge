@@ -30,6 +30,18 @@ jobs:
           npm test
           npm run typecheck
 
+      - name: Sync version & iOS buildNumber from build number
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            const num = Number(process.env.EXPO_PUBLIC_BUILD_NUMBER || '1');
+            cfg.expo.version = '1.0.' + num;
+            cfg.expo.ios = cfg.expo.ios || {};
+            cfg.expo.ios.buildNumber = String(num);
+            fs.writeFileSync('app.json', JSON.stringify(cfg, null, 2));
+          "
+
       - name: Generate native iOS project (Expo Prebuild)
         run: npx expo prebuild --platform ios --no-install
 
