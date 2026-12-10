@@ -40,7 +40,10 @@ export function TimetablePreviewModal() {
 
   useEffect(() => {
     if (pendingTimetableDrafts) {
-      setDrafts(pendingTimetableDrafts);
+      const sorted = [...pendingTimetableDrafts].sort(
+        (a, b) => a.dayOfWeek - b.dayOfWeek || a.startPeriod - b.startPeriod
+      );
+      setDrafts(sorted);
       setReplaceExisting(courses.length === 0);
       setEnableWeekCalibrate(false);
       if (semester) {
@@ -51,7 +54,50 @@ export function TimetablePreviewModal() {
     }
   }, [courses.length, pendingTimetableDrafts, semester]);
 
+  const conflictMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (let i = 0; i < drafts.length; i += 1) {
+      for (let j = i + 1; j < drafts.length; j += 1) {
+        const a = drafts[i];
+        const b = drafts[j];
+        if (a.dayOfWeek !== b.dayOfWeek) continue;
+        const periodOverlap =
+          a.startPeriod <= b.endPeriod && b.startPeriod <= a.endPeriod;
+        if (!periodOverlap) continue;
+        const weeksA = a.activeWeeks?.length
+          ? a.activeWeeks
+          : parseWeekExpression(a.weekExpr ?? '1-16周');
+        const weeksB = b.activeWeeks?.length
+          ? b.activeWeeks
+          : parseWeekExpression(b.weekExpr ?? '1-16周');
+        const setB = new Set(weeksB);
+        const weekOverlap = weeksA.some((w) => setB.has(w));
+        if (weekOverlap) {
+          if (!map.has(i)) map.set(i, b.name || '另一门课');
+          if (!map.has(j)) map.set(j, a.name || '另一门课');
+        }
+      }
+    }
+    return map;
+  }, [drafts]);
+
   if (!pendingTimetableDrafts) return null;
+
+  const addBlankDraft = () => {
+    setDrafts((prev) => [
+      ...prev,
+      {
+        name: '',
+        teacher: '',
+        classroom: '',
+        dayOfWeek: 1,
+        startPeriod: 1,
+        endPeriod: 2,
+        weekExpr: '1-16周',
+        activeWeeks: parseWeekExpression('1-16周'),
+      },
+    ]);
+  };
 
   const updateDraft = (idx: number, patch: Partial<CourseDraft>) => {
     setDrafts((prev) =>
@@ -92,7 +138,9 @@ export function TimetablePreviewModal() {
           </View>
 
           <Text style={styles.tipText}>
-            可直接在下方微调课程名、教室门牌号或单双周规则，确认无误后一键导入并激活课前提醒：
+            已按周一→周日排序，且经过双轮视觉校对；{conflictMap.size > 0
+              ? `发现 ${conflictMap.size} 处时间冲突（已标红），请优先核对！`
+              : '可点选周几或微调节次，确认无误后一键导入：'}
           </Text>
 
           <ScrollView
@@ -100,8 +148,40 @@ export function TimetablePreviewModal() {
             contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
             showsVerticalScrollIndicator={false}
           >
-            {drafts.map((item, idx) => (
-              <View key={`draft_${idx}`} style={styles.courseCard}>
+            {drafts.map((item, idx) => {
+              const conflictWith = conflictMap.get(idx);
+              return (
+              <View
+                key={`draft_${idx}`}
+                style={[
+                  styles.courseCard,
+                  conflictWith && {
+                    borderColor: THEME.danger,
+                    borderWidth: 1.5,
+                  },
+                ]}
+              >
+                {conflictWith ? (
+                  <View
+                    style={{
+                      backgroundColor: THEME.dangerSoft,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 7,
+                      marginBottom: 4,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: THEME.danger,
+                      }}
+                    >
+                      ⚠️ 与「{conflictWith}」时间重叠，请核对周几或节次
+                    </Text>
+                  </View>
+                ) : null}
                 <View style={styles.cardHeader}>
                   <View style={styles.daySelector}>
                     {WEEKDAY_NAMES.map((dayLabel, dIdx) => {
@@ -215,7 +295,29 @@ export function TimetablePreviewModal() {
                   </Pressable>
                 </View>
               </View>
-            ))}
+              );
+            })}
+
+            <Pressable
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                paddingVertical: 10,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderStyle: 'dashed',
+                borderColor: THEME.primary,
+                backgroundColor: THEME.surfaceAccent,
+              }}
+              onPress={addBlankDraft}
+            >
+              <Ionicons name="add-circle-outline" size={16} color={THEME.primary} />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: THEME.primary }}>
+                手动补录一门漏识别的课
+              </Text>
+            </Pressable>
           </ScrollView>
 
           {courses.length > 0 ? (

@@ -96,23 +96,26 @@ export function UniversalInputBar() {
       return;
     }
 
+    const isTimetable = hint === 'timetable' || intentHint === 'timetable';
     const res = fromCamera
       ? await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.72,
+          quality: isTimetable ? 0.92 : 0.8,
           base64: false,
         })
       : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           allowsMultipleSelection: true,
           selectionLimit: 5,
-          quality: 0.72,
+          quality: isTimetable ? 0.92 : 0.8,
           base64: false,
         });
 
     if (!res.canceled && res.assets && res.assets.length > 0) {
       const prepared = await prepareImagesForAI(res.assets, {
-        disableSlicing: intentHint === 'timetable',
+        disableSlicing: isTimetable,
+        maxWidth: isTimetable ? 1800 : 1280,
+        quality: isTimetable ? 0.92 : 0.78,
       });
       setPickedImageUri(prepared.previewUri);
       setPickedImagesBase64(prepared.imagesBase64);

@@ -380,6 +380,15 @@ ${JSON.stringify(compactTasks)}
     //   e) 如果是不在课序号内的自定义时间活动/会议（例如 12:00-13:00 开会），请设置 itemType="event"，并填 customStartTime="12:00"、customEndTime="13:00"（一次性会议同时填 specificDate="YYYY-MM-DD"）！
     {
       "type": "PARSE_TIMETABLE",
+      "_columnAudit": {
+        "周一": ["5-6:大学体育"],
+        "周二": ["3-4:电路原理(2)", "5-7:概率统计A"],
+        "周三": [],
+        "周四": [],
+        "周五": ["3-4:数字电子技术实验"],
+        "周六": [],
+        "周日": []
+      },
       "courses": [
         {
           "_gridCheck": "列=周二, 顶=第5节, 底=第7节(3节连堂)",
@@ -462,7 +471,7 @@ export async function analyzeWithMultimodalAI(
   const textInstruction =
     (input.text?.trim() ||
       (hint === 'timetable'
-        ? '请逐列（周一至周日）严格对照表头与左侧节次横线，把这张完整大学课表图片精确解析为 PARSE_TIMETABLE JSON（特别注意核对 3 节连堂如 5-7 节、9-11 节的真实跨度，切勿把相邻列的课程串到空白列）；并同时输出 PARSE_BELL_SCHEDULE 同步左侧每小节的精确起止时间。'
+        ? '请严格按以下两步解析这张大学课表图片：第1步，先在 PARSE_TIMETABLE 中输出 "_columnAudit" 对象，逐列列出 周一、周二、周三、周四、周五、周六、周日 每一列的课程（空白列必须明确写 []，严禁跳过空白列导致右侧课程向左串列！）；第2步，再依据 "_columnAudit" 逐门生成精确的 courses 数组（重点核对 3 节连堂如 5-7 节、9-11 节的真实底边行号），并同时输出 PARSE_BELL_SCHEDULE 同步左侧每小节的精确起止时间。'
         : hint === 'bell_schedule'
         ? '请把这张学校作息时间表解析为 PARSE_BELL_SCHEDULE JSON 数据。'
         : '请识别图中所有通知、DDL变更、日程或闹钟信息，并输出标准 JSON。同一事项的起止时间段必须合并在 1 张卡片中（同时填 startAt 和 dueAt，前置要求放进 subtasks）；仅当存在不同阶段的独立时间（如报名截止 + 正式比赛）时才拆分为多条 CREATE_TASK。')) +
@@ -475,7 +484,7 @@ export async function analyzeWithMultimodalAI(
 
   const payload = {
     model,
-    temperature: 0.1,
+    temperature: hint === 'timetable' ? 0 : 0.1,
     messages: [
       { role: 'system', content: systemPrompt },
       {
@@ -542,7 +551,110 @@ export async function analyzeWithMultimodalAI(
     choices?: Array<{ message?: { content?: string } }>;
   };
   const rawReply = data.choices?.[0]?.message?.content ?? '';
-  return extractAndValidateAIEnvelope(rawReply, now);
+  const firstEnvelope = extractAndValidateAIEnvelope(rawReply, now);
+
+  // Pass 2: Automatic Visual Self-Audit for timetable images to eliminate column-shift and span errors
+  const firstTimetable = firstEnvelope.actions.find(
+    (a) => a.type === 'PARSE_TIMETABLE'
+  );
+  if (
+    hint === 'timetable' &&
+    hasImage &&
+    firstTimetable &&
+    firstTimetable.type === 'PARSE_TIMETABLE' &&
+    firstTimetable.courses.length > 0 &&
+    !input.signal?.aborted
+  ) {
+    try {
+      const weekdayLabels = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      const candidateLines = firstTimetable.courses
+        .map(
+          (c, i) =>
+            `${i + 1}. ${weekdayLabels[c.dayOfWeek] || `周${c.dayOfWeek}`} 第${c.startPeriod}-${c.endPeriod}节 | ${c.name} | 教室:${c.classroom || '无'} | 周次:${c.weekExpr || '1-16周'}`
+        )
+        .join('\n');
+
+      const auditUserContent: Array<Record<string, unknown>> = [
+        ...userContent.filter((p) => p.type === 'image_url'),
+        {
+          type: 'text',
+          text: `【第2轮严格逐列视觉复查】
+下面是第1轮识别出的课表初稿：
+${candidateLines}
+
+请你重新仔细看原图，像人工校对一样逐列（周一→周日）逐行（第1→12节）核对上面每一门课，重点抓错：
+1. 【防串列】：每一门课垂直向上看顶部星期标题，是不是真在那一列？有没有因为中间某列空白（例如周四某时段没课）而把周五的课错填到了周四，或把周二的课错填到周一？
+2. 【防跨度错】：每个色块的上边缘和下边缘分别对齐左侧哪两个节次数字？有没有把 3 节连堂（如 5-7 节、9-11 节）误写成 2 节？
+3. 【防漏课/重课】：图上所有彩色课程块是否都已识别且没有凭空重复？
+4. 【教室与周次】：教室号不要带开头的 @，未标周次的课统一填 "1-16周"。
+
+请直接输出修正后的最终标准 JSON（包含 summary 和 actions 里的 PARSE_TIMETABLE）。`,
+        },
+      ];
+
+      const auditController = new AbortController();
+      const auditTimer = setTimeout(() => auditController.abort(), 35000);
+      const onAuditAbort = () => auditController.abort();
+      input.signal?.addEventListener('abort', onAuditAbort, { once: true });
+
+      try {
+        const auditResp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${config.apiKey.trim()}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: auditUserContent },
+            ],
+          }),
+          signal: auditController.signal,
+        });
+
+        if (auditResp.ok) {
+          const auditData = (await auditResp.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const auditRaw = auditData.choices?.[0]?.message?.content ?? '';
+          const auditedEnvelope = extractAndValidateAIEnvelope(auditRaw, now);
+          const auditedTimetable = auditedEnvelope.actions.find(
+            (a) => a.type === 'PARSE_TIMETABLE'
+          );
+          if (
+            auditedTimetable &&
+            auditedTimetable.type === 'PARSE_TIMETABLE' &&
+            auditedTimetable.courses.length > 0
+          ) {
+            // Preserve PARSE_BELL_SCHEDULE from Pass 1 if Pass 2 didn't re-emit it
+            const hasBellInAudited = auditedEnvelope.actions.some(
+              (a) => a.type === 'PARSE_BELL_SCHEDULE'
+            );
+            const firstBell = firstEnvelope.actions.find(
+              (a) => a.type === 'PARSE_BELL_SCHEDULE'
+            );
+            return {
+              summary: `${auditedEnvelope.summary}（已完成双轮视觉校对）`,
+              actions:
+                !hasBellInAudited && firstBell
+                  ? [...auditedEnvelope.actions, firstBell]
+                  : auditedEnvelope.actions,
+            };
+          }
+        }
+      } finally {
+        clearTimeout(auditTimer);
+        input.signal?.removeEventListener('abort', onAuditAbort);
+      }
+    } catch {
+      // Gracefully keep Pass 1 result if Pass 2 times out or fails
+    }
+  }
+
+  return firstEnvelope;
 }
 
 function buildMultipartAudioBody(

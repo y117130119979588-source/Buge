@@ -131,8 +131,8 @@ export function TimetableScreen() {
         // Never horizontally slice timetable screenshots so 3-period blocks and column headers stay intact
         const prepared = await prepareImagesForAI(res.assets, {
           disableSlicing: true,
-          maxWidth: 1600,
-          quality: 0.9,
+          maxWidth: 1800,
+          quality: 0.92,
         });
         await submitToAI({
           imageUri: prepared.previewUri,
