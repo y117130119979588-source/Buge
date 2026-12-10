@@ -14,8 +14,9 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { type ThemePalette } from '../theme/palette.ts';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
-import type { CourseItem, StudyResource } from '../domain/types.ts';
+import type { CourseItem, StudyResource, TaskItem } from '../domain/types.ts';
 import { ResourceViewerModal } from '../components/ResourceViewerModal.tsx';
+import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
 import {
   calculateFirstMondayFromCurrentWeek,
   formatActiveWeeks,
@@ -77,6 +78,7 @@ export function TimetableScreen() {
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
   const [linkedViewingResource, setLinkedViewingResource] =
     useState<StudyResource | null>(null);
+  const [selectedDdlTask, setSelectedDdlTask] = useState<TaskItem | null>(null);
   const [editTimeMode, setEditTimeMode] = useState<'period' | 'custom'>('period');
   const [customStartInput, setCustomStartInput] = useState('12:00');
   const [customEndInput, setCustomEndInput] = useState('13:00');
@@ -250,6 +252,31 @@ export function TimetableScreen() {
             resolveCourseTimeRange(b, periods).startMin
       );
   }, [courses, periods, semester, viewingWeek]);
+
+  const ddlTasksThisWeek = useMemo(() => {
+    if (!semester) return [];
+    return tasks
+      .filter((t) => {
+        if (t.status === 'done') return false;
+        const d = new Date(t.dueAt);
+        if (Number.isNaN(d.getTime())) return false;
+        return (
+          getCurrentAcademicWeek(d, semester.firstMondayDate) === viewingWeek
+        );
+      })
+      .map((t) => {
+        const d = new Date(t.dueAt);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return {
+          task: t,
+          isoDay: getIsoWeekday(d),
+          dueTime: `${hh}:${mm}`,
+          dueMin: d.getHours() * 60 + d.getMinutes(),
+        };
+      })
+      .sort((a, b) => a.isoDay - b.isoDay || a.dueMin - b.dueMin);
+  }, [semester, tasks, viewingWeek]);
 
   const nowDate = new Date();
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
@@ -479,12 +506,14 @@ export function TimetableScreen() {
         </Pressable>
       </View>
 
-      {/* Custom-Time Events Strip when in Period View */}
-      {viewMode === 'period' && customEventsThisWeek.length > 0 ? (
+      {/* Custom-Time Events & Weekly DDL Strip when in Period View */}
+      {viewMode === 'period' &&
+      (customEventsThisWeek.length > 0 || ddlTasksThisWeek.length > 0) ? (
         <View style={styles.customStripWrap}>
           <View style={styles.customStripHeader}>
             <Text style={styles.customStripTitle}>
-              本周课外/自由时段日程（{customEventsThisWeek.length}）
+              本周自由时段 & 待办 DDL（
+              {customEventsThisWeek.length + ddlTasksThisWeek.length}）
             </Text>
             <Pressable onPress={() => setViewMode('timeline')}>
               <Text style={styles.customStripLink}>切时间轴查看 →</Text>
@@ -495,6 +524,28 @@ export function TimetableScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 8 }}
           >
+            {ddlTasksThisWeek.map((item) => (
+              <Pressable
+                key={`ddl_${item.task.id}`}
+                style={[
+                  styles.customEventChip,
+                  {
+                    borderLeftColor: THEME.danger,
+                    backgroundColor: THEME.dangerSoft,
+                  },
+                ]}
+                onPress={() => setSelectedDdlTask(item.task)}
+              >
+                <Text
+                  style={[styles.customEventChipTime, { color: THEME.danger }]}
+                >
+                  🚩 {DAY_HEADERS[item.isoDay - 1]} {item.dueTime} 截止
+                </Text>
+                <Text style={styles.customEventChipName} numberOfLines={1}>
+                  {item.task.title}
+                </Text>
+              </Pressable>
+            ))}
             {customEventsThisWeek.map((ev) => {
               const range = resolveCourseTimeRange(ev, periods);
               return (
@@ -826,6 +877,38 @@ export function TimetableScreen() {
                       </Pressable>
                     );
                   })}
+                  {/* Pending DDL Markers on Real Clock Scale */}
+                  {ddlTasksThisWeek
+                    .filter((d) => d.isoDay === isoDay)
+                    .map((d) => {
+                      const clampedMin = Math.max(
+                        TIMELINE_START_HOUR * 60,
+                        Math.min(TIMELINE_END_HOUR * 60 + 25, d.dueMin)
+                      );
+                      const top =
+                        ((clampedMin - TIMELINE_START_HOUR * 60) / 60) *
+                        TIMELINE_HOUR_HEIGHT;
+                      return (
+                        <Pressable
+                          key={`tddl_${d.task.id}`}
+                          style={[
+                            styles.timelineDdlBlock,
+                            { top: Math.max(2, top - 16) },
+                          ]}
+                          onPress={() => setSelectedDdlTask(d.task)}
+                        >
+                          <Text style={styles.timelineDdlTime} numberOfLines={1}>
+                            🚩 {d.dueTime}
+                          </Text>
+                          <Text
+                            style={styles.timelineDdlTitle}
+                            numberOfLines={1}
+                          >
+                            {d.task.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                 </View>
               );
             })}
@@ -1289,6 +1372,11 @@ export function TimetableScreen() {
           setActiveTab('resources');
         }}
         onToast={showToast}
+      />
+
+      <TaskDetailModal
+        task={selectedDdlTask}
+        onClose={() => setSelectedDdlTask(null)}
       />
     </View>
   );
@@ -1853,6 +1941,28 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 11,
     color: THEME.textMuted,
     lineHeight: 16,
+  },
+  timelineDdlBlock: {
+    position: 'absolute',
+    left: 2,
+    right: 2,
+    zIndex: 8,
+    backgroundColor: THEME.dangerSoft,
+    borderLeftWidth: 3,
+    borderLeftColor: THEME.danger,
+    borderRadius: 7,
+    paddingHorizontal: 3,
+    paddingVertical: 2,
+  },
+  timelineDdlTime: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: THEME.danger,
+  },
+  timelineDdlTitle: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: THEME.textPrimary,
   },
 });
 }
