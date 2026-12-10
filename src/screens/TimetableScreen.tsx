@@ -17,6 +17,7 @@ import { useAppStore } from '../store/AppContext.tsx';
 import type { CourseItem, StudyResource, TaskItem } from '../domain/types.ts';
 import { ResourceViewerModal } from '../components/ResourceViewerModal.tsx';
 import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
+import { CampusMapModal } from '../components/CampusMapModal.tsx';
 import {
   calculateFirstMondayFromCurrentWeek,
   formatActiveWeeks,
@@ -79,6 +80,8 @@ export function TimetableScreen() {
   const [linkedViewingResource, setLinkedViewingResource] =
     useState<StudyResource | null>(null);
   const [selectedDdlTask, setSelectedDdlTask] = useState<TaskItem | null>(null);
+  const [campusMapOpen, setCampusMapOpen] = useState(false);
+  const [campusMapQuery, setCampusMapQuery] = useState('');
   const [editTimeMode, setEditTimeMode] = useState<'period' | 'custom'>('period');
   const [customStartInput, setCustomStartInput] = useState('12:00');
   const [customEndInput, setCustomEndInput] = useState('13:00');
@@ -491,19 +494,31 @@ export function TimetableScreen() {
           </Pressable>
         </View>
 
-        <Pressable
-          style={styles.quickEventBtn}
-          onPress={() =>
-            openNewCourseEditor(todayIsoDay, 4, {
-              start: '12:00',
-              end: '13:00',
-              oneOff: true,
-            })
-          }
-        >
-          <Ionicons name="add-circle-outline" size={14} color={THEME.primary} />
-          <Text style={styles.quickEventBtnText}>加自由时段/会议</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Pressable
+            style={styles.quickEventBtn}
+            onPress={() => {
+              setCampusMapQuery('');
+              setCampusMapOpen(true);
+            }}
+          >
+            <Ionicons name="map-outline" size={14} color={THEME.primary} />
+            <Text style={styles.quickEventBtnText}>宁大地图</Text>
+          </Pressable>
+          <Pressable
+            style={styles.quickEventBtn}
+            onPress={() =>
+              openNewCourseEditor(todayIsoDay, 4, {
+                start: '12:00',
+                end: '13:00',
+                oneOff: true,
+              })
+            }
+          >
+            <Ionicons name="add-circle-outline" size={14} color={THEME.primary} />
+            <Text style={styles.quickEventBtnText}>加会议</Text>
+          </Pressable>
+        </View>
       </View>
 
       {/* Custom-Time Events & Weekly DDL Strip when in Period View */}
@@ -1070,9 +1085,23 @@ export function TimetableScreen() {
 
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>
-                    {editTimeMode === 'custom' ? '地点 / 会议室' : '上课教室'}
-                  </Text>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={styles.label}>
+                      {editTimeMode === 'custom' ? '地点 / 会议室' : '上课教室'}
+                    </Text>
+                    {editingCourse.classroom.trim() ? (
+                      <Pressable
+                        onPress={() => {
+                          setCampusMapQuery(editingCourse.classroom);
+                          setCampusMapOpen(true);
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: THEME.primary }}>
+                          🧭 找位置 ›
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                   <TextInput
                     style={styles.input}
                     value={editingCourse.classroom}
@@ -1377,6 +1406,13 @@ export function TimetableScreen() {
       <TaskDetailModal
         task={selectedDdlTask}
         onClose={() => setSelectedDdlTask(null)}
+      />
+
+      <CampusMapModal
+        visible={campusMapOpen}
+        initialClassroom={campusMapQuery}
+        onClose={() => setCampusMapOpen(false)}
+        onToast={showToast}
       />
     </View>
   );

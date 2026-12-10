@@ -23,6 +23,10 @@ import {
   isCodeLikeFilename,
   parseTagsInput,
 } from '../resourceClassifier.ts';
+import {
+  buildNavigationQuery,
+  matchClassroomToBuilding,
+} from '../campusMapData.ts';
 import type { CourseItem, SemesterConfig, TaskItem } from '../types.ts';
 
 test('parseWeekExpression handles standard, odd/even, and composite Chinese university week rules', () => {
@@ -371,4 +375,19 @@ test('custom-time non-period events (e.g. 12:00-13:00 meeting) resolve exact tim
   );
   assert.equal(list[1].startTime, '12:00');
   assert.equal(list[1].endTime, '13:00');
+});
+
+test('matchClassroomToBuilding matches Ningbo University North and East campus classrooms accurately', () => {
+  const b1 = matchClassroomToBuilding('@北区2号教学楼110(白板)');
+  assert.equal(b1?.id, 'nbu_north_2');
+  assert.equal(buildNavigationQuery('@北区2号教学楼110', b1), '宁波大学北区2号教学楼');
+
+  const b2 = matchClassroomToBuilding('@东区4-509');
+  assert.equal(b2?.id, 'nbu_east_4');
+
+  const b3 = matchClassroomToBuilding('@东区8-');
+  assert.equal(b3?.id, 'nbu_east_8');
+
+  const b4 = matchClassroomToBuilding('@北区室外匹克球场(缓设)');
+  assert.equal(b4?.id, 'nbu_north_sports');
 });

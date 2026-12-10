@@ -28,6 +28,7 @@ import {
 import { formatReadableDateTime } from '../domain/taskDiff.ts';
 import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
 import { FocusTimerModal } from '../components/FocusTimerModal.tsx';
+import { CampusMapModal } from '../components/CampusMapModal.tsx';
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
 const EXAM_KEYWORD_RE = /(考试|期末|期中|答辩|测验|四级|六级|考研|雅思|托福|结课考)/i;
@@ -87,6 +88,8 @@ export function TimelineScreen() {
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [focusTask, setFocusTask] = useState<TaskItem | null>(null);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
+  const [campusMapOpen, setCampusMapOpen] = useState(false);
+  const [campusMapQuery, setCampusMapQuery] = useState('');
   const [showCompleted, setShowCompleted] = useState(false);
 
   const now = new Date();
@@ -377,12 +380,16 @@ export function TimelineScreen() {
               contentContainerStyle={{ gap: 10 }}
             >
               {todayCourses.map((item) => (
-                <View
+                <Pressable
                   key={item.course.id}
                   style={[
                     styles.todayCourseCard,
                     { borderLeftColor: item.course.colorTag },
                   ]}
+                  onPress={() => {
+                    setCampusMapQuery(item.course.classroom || item.course.name);
+                    setCampusMapOpen(true);
+                  }}
                 >
                   <Text style={styles.courseTimeText}>
                     {item.startTime} - {item.endTime} ·{' '}
@@ -400,10 +407,12 @@ export function TimelineScreen() {
                       color={THEME.primary}
                     />
                     <Text style={styles.courseRoomText} numberOfLines={1}>
-                      {item.course.classroom || '未填教室'}
+                      {item.course.classroom
+                        ? item.course.classroom.replace(/^@+/, '')
+                        : '未填教室'}
                     </Text>
                   </View>
-                </View>
+                </Pressable>
               ))}
             </ScrollView>
           )}
@@ -868,6 +877,13 @@ export function TimelineScreen() {
         task={focusTask}
         onClose={() => setFocusModalOpen(false)}
         onCompleteTask={(id) => void toggleTaskStatus(id)}
+        onToast={showToast}
+      />
+
+      <CampusMapModal
+        visible={campusMapOpen}
+        initialClassroom={campusMapQuery}
+        onClose={() => setCampusMapOpen(false)}
         onToast={showToast}
       />
     </View>
