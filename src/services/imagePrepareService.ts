@@ -24,6 +24,7 @@ export interface PrepareImageOptions {
   /** 课表/网格类图片禁止横向切图，避免切断跨3节/4节的竖向色块或丢失表头星期列 */
   disableSlicing?: boolean;
   maxWidth?: number;
+  quality?: number;
 }
 
 export async function prepareImagesForAI(
@@ -34,7 +35,8 @@ export async function prepareImagesForAI(
   let hadLongScreenshot = false;
   const previewUri = assets[0]?.uri ?? '';
   const disableSlicing = Boolean(options?.disableSlicing);
-  const maxWidth = options?.maxWidth ?? (disableSlicing ? 1280 : 1080);
+  const maxWidth = options?.maxWidth ?? (disableSlicing ? 1600 : 1080);
+  const jpegQuality = options?.quality ?? (disableSlicing ? 0.9 : 0.65);
 
   for (const asset of assets.slice(0, 5)) {
     const w = asset.width ?? 0;
@@ -78,7 +80,7 @@ export async function prepareImagesForAI(
           asset.uri,
           w > maxWidth ? [{ resize: { width: maxWidth } }] : [],
           {
-            compress: disableSlicing ? 0.78 : 0.65,
+            compress: jpegQuality,
             format: SaveFormat.JPEG,
             base64: true,
           }

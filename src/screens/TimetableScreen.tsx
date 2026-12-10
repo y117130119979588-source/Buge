@@ -15,6 +15,7 @@ import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { CourseItem } from '../domain/types.ts';
 import {
+  calculateFirstMondayFromCurrentWeek,
   formatActiveWeeks,
   getCurrentAcademicWeek,
   getDateForWeekAndDay,
@@ -53,6 +54,7 @@ export function TimetableScreen() {
     runOfflineDemo,
     saveSingleCourse,
     removeCourse,
+    updateSemester,
     setActiveTab,
     showToast,
   } = useAppStore();
@@ -64,6 +66,8 @@ export function TimetableScreen() {
 
   const [viewingWeek, setViewingWeek] = useState(actualCurrentWeek);
   const [viewMode, setViewMode] = useState<'period' | 'timeline'>('period');
+  const [weekCalibrateOpen, setWeekCalibrateOpen] = useState(false);
+  const [calibrateWeekDraft, setCalibrateWeekDraft] = useState(actualCurrentWeek);
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
   const [editTimeMode, setEditTimeMode] = useState<'period' | 'custom'>('period');
   const [customStartInput, setCustomStartInput] = useState('12:00');
@@ -89,14 +93,14 @@ export function TimetableScreen() {
     const res = fromCamera
       ? await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.72,
+          quality: 0.92,
           base64: false,
         })
       : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           allowsMultipleSelection: true,
           selectionLimit: 5,
-          quality: 0.72,
+          quality: 0.92,
           base64: false,
         });
 
@@ -105,7 +109,8 @@ export function TimetableScreen() {
         // Never horizontally slice timetable screenshots so 3-period blocks and column headers stay intact
         const prepared = await prepareImagesForAI(res.assets, {
           disableSlicing: true,
-          maxWidth: 1280,
+          maxWidth: 1600,
+          quality: 0.9,
         });
         await submitToAI({
           imageUri: prepared.previewUri,
@@ -258,10 +263,19 @@ export function TimetableScreen() {
           >
             <Ionicons name="chevron-back" size={18} color={THEME.textPrimary} />
           </Pressable>
-          <Pressable onPress={() => setViewingWeek(actualCurrentWeek)}>
+          <Pressable
+            onPress={() => {
+              if (viewingWeek !== actualCurrentWeek) {
+                setViewingWeek(actualCurrentWeek);
+              } else {
+                setCalibrateWeekDraft(actualCurrentWeek);
+                setWeekCalibrateOpen(true);
+              }
+            }}
+          >
             <Text style={styles.weekTitle}>
               第 {viewingWeek} 周
-              {viewingWeek === actualCurrentWeek ? ' (本周)' : ' (点此回本周)'}
+              {viewingWeek === actualCurrentWeek ? ' (校准)' : ' (回本周)'}
             </Text>
           </Pressable>
           <Pressable
@@ -426,16 +440,38 @@ export function TimetableScreen() {
         </View>
       ) : null}
 
-      {/* Weekday Header Row */}
+      {/* Weekday Header Row (with exact calendar dates) */}
       <View style={styles.dayHeaderBar}>
         <View style={styles.leftAxisCorner}>
           <Text style={styles.cornerText}>
-            {viewMode === 'period' ? '节次' : '时间'}
+            {semester
+              ? `${Number(
+                  getDateForWeekAndDay(
+                    semester.firstMondayDate,
+                    viewingWeek,
+                    1
+                  ).slice(5, 7)
+                )}月`
+              : viewMode === 'period'
+                ? '节次'
+                : '时间'}
           </Text>
         </View>
         {DAY_HEADERS.map((label, idx) => {
+          const isoDay = idx + 1;
           const isToday =
-            viewingWeek === actualCurrentWeek && idx + 1 === todayIsoDay;
+            viewingWeek === actualCurrentWeek && isoDay === todayIsoDay;
+          const dateNum = semester
+            ? String(
+                Number(
+                  getDateForWeekAndDay(
+                    semester.firstMondayDate,
+                    viewingWeek,
+                    isoDay
+                  ).slice(8, 10)
+                )
+              )
+            : '';
           return (
             <View
               key={label}
@@ -449,6 +485,16 @@ export function TimetableScreen() {
               >
                 {label}
               </Text>
+              {dateNum ? (
+                <Text
+                  style={[
+                    styles.dayDateNum,
+                    isToday && styles.dayHeaderTextToday,
+                  ]}
+                >
+                  {dateNum}
+                </Text>
+              ) : null}
             </View>
           );
         })}
@@ -472,6 +518,9 @@ export function TimetableScreen() {
                     <Text style={styles.axisBellText}>
                       {bell?.startTime ?? ''}
                     </Text>
+                    {bell?.endTime ? (
+                      <Text style={styles.axisBellEndText}>{bell.endTime}</Text>
+                    ) : null}
                   </View>
                 );
               })}
@@ -703,6 +752,66 @@ export function TimetableScreen() {
           </View>
         </ScrollView>
       )}
+
+      {/* Quick Current Week Calibrator Modal */}
+      <Modal
+        visible={weekCalibrateOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setWeekCalibrateOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.calibrateCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>校准当前教学周</Text>
+              <Pressable onPress={() => setWeekCalibrateOpen(false)}>
+                <Ionicons name="close" size={22} color={THEME.textSecondary} />
+              </Pressable>
+            </View>
+            <Text style={styles.label}>
+              设置今天实际属于本学期的第几周（校准后单双周与日期自动对齐）
+            </Text>
+            <View style={styles.stepperRow}>
+              <Pressable
+                style={styles.stepperBtn}
+                onPress={() => setCalibrateWeekDraft((w) => Math.max(1, w - 1))}
+              >
+                <Text style={styles.stepperBtnText}>-</Text>
+              </Pressable>
+              <Text style={styles.stepperVal}>第 {calibrateWeekDraft} 周</Text>
+              <Pressable
+                style={styles.stepperBtn}
+                onPress={() =>
+                  setCalibrateWeekDraft((w) =>
+                    Math.min(semester?.totalWeeks ?? 25, w + 1)
+                  )
+                }
+              >
+                <Text style={styles.stepperBtnText}>+</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={styles.saveCourseBtn}
+              onPress={async () => {
+                if (!semester) return;
+                const nextFirstMonday = calculateFirstMondayFromCurrentWeek(
+                  new Date(),
+                  calibrateWeekDraft
+                );
+                await updateSemester({
+                  ...semester,
+                  firstMondayDate: nextFirstMonday,
+                });
+                setViewingWeek(calibrateWeekDraft);
+                setWeekCalibrateOpen(false);
+                showToast(`已校准当前为第 ${calibrateWeekDraft} 周`);
+              }}
+            >
+              <Text style={styles.saveCourseText}>确认设为本周</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* Course Edit / Manual Add Modal */}
       <Modal
@@ -1478,6 +1587,26 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 12,
     fontWeight: '600',
     color: THEME.textPrimary,
+  },
+  dayDateNum: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: THEME.textMuted,
+    marginTop: 1,
+  },
+  axisBellEndText: {
+    fontSize: 8.5,
+    color: THEME.textMuted,
+    marginTop: 1,
+  },
+  calibrateCard: {
+    backgroundColor: THEME.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 28,
+    gap: 12,
   },
 });
 }
