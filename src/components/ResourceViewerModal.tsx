@@ -28,6 +28,8 @@ import {
   isCodeLikeFilename,
 } from '../domain/resourceClassifier.ts';
 import { loadPdfJsBundle } from '../services/pdfJsCacheService.ts';
+import { extractStudyResourceKeyPoints } from '../services/aiService.ts';
+import { useAppStore } from '../store/AppContext.tsx';
 
 interface Props {
   visible: boolean;
@@ -367,8 +369,10 @@ export function ResourceViewerModal({
   onToast,
 }: Props) {
   const { theme: THEME } = useTheme();
+  const { aiConfig, updateStudyResource } = useAppStore();
   const styles = useMemo(() => createStyles(THEME), [THEME]);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [extractingAI, setExtractingAI] = useState(false);
   const imageListRef = useRef<FlatList<StudyResource>>(null);
 
   // Text viewer state
@@ -560,6 +564,63 @@ export function ResourceViewerModal({
     onToast('已复制全文到剪贴板');
   }, [textContent, onToast]);
 
+  const handleExtractKeyPoints = useCallback(async () => {
+    const target = currentDisplayedResource;
+    if (!target || extractingAI) return;
+    const kind = classifyResourcePreview(target);
+    if (kind !== 'image' && kind !== 'text') return;
+
+    setExtractingAI(true);
+    try {
+      let summary = '';
+      if (kind === 'image') {
+        const f = new File(target.uriOrUrl);
+        if (!f.exists) throw new Error('本地图片不存在');
+        const b64 = await f.base64();
+        summary = await extractStudyResourceKeyPoints({
+          title: target.title,
+          subject: target.subject,
+          kind: 'image',
+          imageBase64: b64,
+          config: aiConfig,
+        });
+      } else {
+        summary = await extractStudyResourceKeyPoints({
+          title: target.title,
+          subject: target.subject,
+          kind: 'text',
+          textContent,
+          config: aiConfig,
+        });
+      }
+
+      const mergedNotes = target.notes
+        ? `${target.notes}\n\n【AI 重点提炼】\n${summary}`
+        : `【AI 重点提炼】\n${summary}`;
+      await updateStudyResource({
+        ...target,
+        notes: mergedNotes,
+      });
+      onToast('✨ 已提炼重点并存入资料备注，支持搜索检索！');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '提炼失败';
+      onToast(
+        msg === 'MISSING_API_KEY'
+          ? '请先在「设置与AI」填写大模型 API Key'
+          : msg
+      );
+    } finally {
+      setExtractingAI(false);
+    }
+  }, [
+    aiConfig,
+    currentDisplayedResource,
+    extractingAI,
+    onToast,
+    textContent,
+    updateStudyResource,
+  ]);
+
   const handleImageScrollEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
@@ -629,6 +690,24 @@ export function ResourceViewerModal({
                 : ''}
             </Text>
           </View>
+
+          {previewKind === 'image' || previewKind === 'text' ? (
+            <Pressable
+              onPress={() => void handleExtractKeyPoints()}
+              disabled={extractingAI}
+              hitSlop={6}
+              style={styles.aiPillBtn}
+            >
+              {extractingAI ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="sparkles" size={14} color="#FFFFFF" />
+              )}
+              <Text style={styles.aiPillBtnText}>
+                {extractingAI ? '提炼中' : 'AI提炼'}
+              </Text>
+            </Pressable>
+          ) : null}
 
           <Pressable
             onPress={() => {
@@ -1258,6 +1337,20 @@ function createStyles(THEME: ThemePalette) {
   secondaryEditBtnText: {
     color: THEME.primary,
     fontSize: 13,
+    fontWeight: '700',
+  },
+  aiPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.primary,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  aiPillBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: '700',
   },
 });

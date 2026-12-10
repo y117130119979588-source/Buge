@@ -1,7 +1,10 @@
+const fs = require('fs');
+const path = require('path');
 const {
   withAndroidManifest,
   withMainActivity,
   withAppBuildGradle,
+  withDangerousMod,
 } = require('expo/config-plugins');
 
 /**
@@ -89,6 +92,39 @@ function withCampusAndroidPermissionsAndShareFilter(config) {
             { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
           ],
           data: docMimes.map((m) => ({ $: { 'android:mimeType': m } })),
+        });
+      }
+    }
+
+    if (app) {
+      if (!app.receiver) {
+        app.receiver = [];
+      }
+      const hasWidget = app.receiver.some(
+        (r) => r.$ && r.$['android:name'] === '.CampusWidgetProvider'
+      );
+      if (!hasWidget) {
+        app.receiver.push({
+          $: {
+            'android:name': '.CampusWidgetProvider',
+            'android:exported': 'true',
+            'android:label': '不鸽 · 下一节与DDL',
+          },
+          'intent-filter': [
+            {
+              action: [
+                { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+              ],
+            },
+          ],
+          'meta-data': [
+            {
+              $: {
+                'android:name': 'android.appwidget.provider',
+                'android:resource': '@xml/buge_widget_info',
+              },
+            },
+          ],
         });
       }
     }
@@ -246,9 +282,205 @@ function withCampusReleaseSigning(config) {
   });
 }
 
+function withCampusHomeWidget(config) {
+  return withDangerousMod(config, [
+    'android',
+    async (modConfig) => {
+      const projectRoot = modConfig.modRequest.platformProjectRoot;
+      const resDir = path.join(projectRoot, 'app', 'src', 'main', 'res');
+      const drawableDir = path.join(resDir, 'drawable');
+      const layoutDir = path.join(resDir, 'layout');
+      const xmlDir = path.join(resDir, 'xml');
+      const pkgDir = path.join(
+        projectRoot,
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'campus',
+        'ddlassistant'
+      );
+
+      for (const d of [drawableDir, layoutDir, xmlDir, pkgDir]) {
+        fs.mkdirSync(d, { recursive: true });
+      }
+
+      fs.writeFileSync(
+        path.join(drawableDir, 'buge_widget_bg.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#EE111827" />
+    <corners android:radius="18dp" />
+    <stroke android:width="1dp" android:color="#4F46E5" />
+</shape>
+`,
+        'utf8'
+      );
+
+      fs.writeFileSync(
+        path.join(xmlDir, 'buge_widget_info.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/buge_widget_layout"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />
+`,
+        'utf8'
+      );
+
+      fs.writeFileSync(
+        path.join(layoutDir, 'buge_widget_layout.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/buge_widget_bg"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/widget_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="不鸽 · 今日速览"
+        android:textColor="#A5B4FC"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_next_class"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="打开不鸽同步今日课表"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/widget_next_meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="点击进入查看完整时间线"
+        android:textColor="#CBD5E1"
+        android:textSize="11sp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/widget_ddl_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="暂无待办 DDL"
+        android:textColor="#E2E8F0"
+        android:textSize="12sp"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="3"
+        android:ellipsize="end" />
+</LinearLayout>
+`,
+        'utf8'
+      );
+
+      fs.writeFileSync(
+        path.join(pkgDir, 'CampusWidgetProvider.kt'),
+        `package com.campus.ddlassistant
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+import org.json.JSONObject
+import java.io.File
+
+class CampusWidgetProvider : AppWidgetProvider() {
+  override fun onUpdate(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetIds: IntArray
+  ) {
+    for (appWidgetId in appWidgetIds) {
+      updateSingleWidget(context, appWidgetManager, appWidgetId)
+    }
+  }
+
+  private fun updateSingleWidget(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetId: Int
+  ) {
+    val views = RemoteViews(context.packageName, R.layout.buge_widget_layout)
+
+    var nextClassTitle = "打开不鸽同步今日课表"
+    var nextClassMeta = "点击查看完整课表与日程"
+    var ddlText = "✨ 暂无待办 DDL"
+
+    try {
+      val file = File(context.filesDir, "widget_snapshot.json")
+      if (file.exists()) {
+        val obj = JSONObject(file.readText())
+        nextClassTitle = obj.optString("nextClassTitle", nextClassTitle)
+        nextClassMeta = obj.optString("nextClassMeta", nextClassMeta)
+        val arr = obj.optJSONArray("tasks")
+        if (arr != null && arr.length() > 0) {
+          val lines = mutableListOf<String>()
+          for (i in 0 until minOf(3, arr.length())) {
+            val t = arr.optJSONObject(i) ?: continue
+            val title = t.optString("title", "")
+            val badge = t.optString("badge", "")
+            if (title.isNotBlank()) {
+              lines.add("• [$badge] $title")
+            }
+          }
+          if (lines.isNotEmpty()) {
+            ddlText = lines.joinToString("\\n")
+          }
+        }
+      }
+    } catch (_: Exception) {}
+
+    views.setTextViewText(R.id.widget_next_class, nextClassTitle)
+    views.setTextViewText(R.id.widget_next_meta, nextClassMeta)
+    views.setTextViewText(R.id.widget_ddl_list, ddlText)
+
+    val launchIntent = Intent(context, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val pending = PendingIntent.getActivity(
+      context,
+      0,
+      launchIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    views.setOnClickPendingIntent(R.id.widget_root, pending)
+    appWidgetManager.updateAppWidget(appWidgetId, views)
+  }
+}
+`,
+        'utf8'
+      );
+
+      return modConfig;
+    },
+  ]);
+}
+
 module.exports = function withCampusAndroidConfig(config) {
   config = withCampusAndroidPermissionsAndShareFilter(config);
   config = withCampusShareMainActivityBridge(config);
   config = withCampusReleaseSigning(config);
+  config = withCampusHomeWidget(config);
   return config;
 };

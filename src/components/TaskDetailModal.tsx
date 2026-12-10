@@ -11,7 +11,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { type ThemePalette } from '../theme/palette.ts';
 import { useTheme } from '../theme/ThemeContext.tsx';
-import type { TaskItem, TaskRevision } from '../domain/types.ts';
+import type {
+  TaskItem,
+  TaskRecurrence,
+  TaskRevision,
+  TaskSubtask,
+} from '../domain/types.ts';
 import { getRevisionsForTask } from '../db/database.ts';
 import { formatReadableDateTime } from '../domain/taskDiff.ts';
 import { useAppStore } from '../store/AppContext.tsx';
@@ -19,9 +24,11 @@ import { useAppStore } from '../store/AppContext.tsx';
 export function TaskDetailModal({
   task,
   onClose,
+  onStartFocus,
 }: {
   task: TaskItem | null;
   onClose: () => void;
+  onStartFocus?: (task: TaskItem) => void;
 }) {
   const { theme: THEME } = useTheme();
   const styles = useMemo(() => createStyles(THEME), [THEME]);
@@ -37,6 +44,9 @@ export function TaskDetailModal({
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
   const [dueAt, setDueAt] = useState('');
+  const [subtasks, setSubtasks] = useState<TaskSubtask[]>([]);
+  const [newSubtaskText, setNewSubtaskText] = useState('');
+  const [recurrence, setRecurrence] = useState<TaskRecurrence>('none');
   const [revisions, setRevisions] = useState<TaskRevision[]>([]);
 
   useEffect(() => {
@@ -46,6 +56,9 @@ export function TaskDetailModal({
       setLocation(task.location);
       setNotes(task.notes);
       setDueAt(task.dueAt);
+      setSubtasks(task.subtasks ?? []);
+      setNewSubtaskText('');
+      setRecurrence(task.recurrence ?? 'none');
       getRevisionsForTask(task.id)
         .then(setRevisions)
         .catch(() => setRevisions([]));
@@ -60,6 +73,16 @@ export function TaskDetailModal({
     setDueAt(new Date(base.getTime() + h * 3600 * 1000).toISOString());
   };
 
+  const handleAddSubtask = () => {
+    const text = newSubtaskText.trim();
+    if (!text) return;
+    setSubtasks((prev) => [
+      ...prev,
+      { id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, title: text, done: false },
+    ]);
+    setNewSubtaskText('');
+  };
+
   const handleSave = async () => {
     await applyManualTaskEdit(
       task.id,
@@ -69,6 +92,8 @@ export function TaskDetailModal({
         location: location.trim(),
         notes: notes.trim(),
         dueAt,
+        subtasks,
+        recurrence,
       },
       '手动微调事项信息'
     );
@@ -114,6 +139,19 @@ export function TaskDetailModal({
                   {task.status === 'done' ? '已完成（点击恢复待办）' : '标记为已完成'}
                 </Text>
               </Pressable>
+
+              {onStartFocus && task.status !== 'done' ? (
+                <Pressable
+                  style={styles.focusChipBtn}
+                  onPress={() => {
+                    onClose();
+                    onStartFocus(task);
+                  }}
+                >
+                  <Ionicons name="timer-outline" size={14} color="#FFFFFF" />
+                  <Text style={styles.focusChipText}>🍅 番茄专注</Text>
+                </Pressable>
+              ) : null}
 
               {task.calendarEventId ? (
                 <View style={styles.calSyncBadge}>
@@ -174,6 +212,101 @@ export function TaskDetailModal({
                   <Text style={styles.shiftPillText}>{b.label}</Text>
                 </Pressable>
               ))}
+            </View>
+
+            {/* Recurrence Picker */}
+            <Text style={styles.fieldLabel}>重复周期</Text>
+            <View style={styles.shiftRow}>
+              {(
+                [
+                  { id: 'none', label: '不重复' },
+                  { id: 'daily', label: '🔁 每天重复' },
+                  { id: 'weekly', label: '🔁 每周重复' },
+                ] as const
+              ).map((r) => {
+                const active = recurrence === r.id;
+                return (
+                  <Pressable
+                    key={r.id}
+                    style={[
+                      styles.shiftPill,
+                      active && { backgroundColor: THEME.primary },
+                    ]}
+                    onPress={() => setRecurrence(r.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.shiftPillText,
+                        active && { color: '#FFFFFF' },
+                      ]}
+                    >
+                      {r.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Subtasks Checklist */}
+            <View style={styles.checklistBox}>
+              <View style={styles.checklistHeader}>
+                <Text style={styles.historyHeader}>
+                  ✅ 子任务拆分清单 ({subtasks.filter((s) => s.done).length}/
+                  {subtasks.length})
+                </Text>
+              </View>
+              {subtasks.map((s) => (
+                <View key={s.id} style={styles.subtaskRow}>
+                  <Pressable
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}
+                    onPress={() =>
+                      setSubtasks((prev) =>
+                        prev.map((item) =>
+                          item.id === s.id ? { ...item, done: !item.done } : item
+                        )
+                      )
+                    }
+                  >
+                    <Ionicons
+                      name={s.done ? 'checkbox' : 'square-outline'}
+                      size={18}
+                      color={s.done ? THEME.success : THEME.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.subtaskTitle,
+                        s.done && styles.subtaskTitleDone,
+                      ]}
+                    >
+                      {s.title}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() =>
+                      setSubtasks((prev) => prev.filter((item) => item.id !== s.id))
+                    }
+                  >
+                    <Ionicons name="close" size={16} color={THEME.textMuted} />
+                  </Pressable>
+                </View>
+              ))}
+              <View style={styles.addSubtaskRow}>
+                <TextInput
+                  style={[styles.input, { flex: 1, paddingVertical: 7 }]}
+                  value={newSubtaskText}
+                  onChangeText={setNewSubtaskText}
+                  placeholder="拆分一个小步骤，如：画完电路仿真..."
+                  placeholderTextColor={THEME.textMuted}
+                  onSubmitEditing={handleAddSubtask}
+                />
+                <Pressable
+                  style={styles.addSubtaskBtn}
+                  onPress={handleAddSubtask}
+                >
+                  <Ionicons name="add" size={18} color="#FFFFFF" />
+                </Pressable>
+              </View>
             </View>
 
             <Text style={styles.fieldLabel}>备注与作业要求</Text>
@@ -422,6 +555,60 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  focusChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  focusChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  checklistBox: {
+    backgroundColor: THEME.bg,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  checklistHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  subtaskRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 3,
+  },
+  subtaskTitle: {
+    fontSize: 13,
+    color: THEME.textPrimary,
+    flex: 1,
+  },
+  subtaskTitleDone: {
+    textDecorationLine: 'line-through',
+    color: THEME.textMuted,
+  },
+  addSubtaskRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  addSubtaskBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: THEME.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 }

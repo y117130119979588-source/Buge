@@ -127,6 +127,12 @@ export function applyTaskPatchWithRevision(
       patch.remindOffsetsMin !== undefined
         ? patch.remindOffsetsMin
         : existing.remindOffsetsMin,
+    subtasks:
+      patch.subtasks !== undefined ? patch.subtasks : existing.subtasks ?? [],
+    recurrence:
+      patch.recurrence !== undefined
+        ? patch.recurrence
+        : existing.recurrence ?? 'none',
     revisionCount: existing.revisionCount + 1,
     updatedAt: nowIso,
   };

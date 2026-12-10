@@ -27,7 +27,10 @@ import {
 } from '../domain/timelineGrouping.ts';
 import { formatReadableDateTime } from '../domain/taskDiff.ts';
 import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
+import { FocusTimerModal } from '../components/FocusTimerModal.tsx';
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
+
+const EXAM_KEYWORD_RE = /(考试|期末|期中|答辩|测验|四级|六级|考研|雅思|托福|结课考)/i;
 
 function getUrgencyColors(
   theme: ThemePalette
@@ -82,6 +85,8 @@ export function TimelineScreen() {
   } = useAppStore();
 
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
+  const [focusTask, setFocusTask] = useState<TaskItem | null>(null);
+  const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
 
   const now = new Date();
@@ -109,6 +114,20 @@ export function TimelineScreen() {
     () => activeSections.flatMap((s) => s.items),
     [activeSections]
   );
+
+  const upcomingExamTasks = useMemo(() => {
+    const nowMs = now.getTime();
+    return tasks
+      .filter((t) => {
+        if (t.status === 'done') return false;
+        const text = `${t.title} ${t.courseName} ${t.notes}`;
+        if (!EXAM_KEYWORD_RE.test(text)) return false;
+        const dueMs = new Date(t.dueAt).getTime();
+        return !Number.isNaN(dueMs) && dueMs >= nowMs - 12 * 3600 * 1000;
+      })
+      .sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime())
+      .slice(0, 5);
+  }, [now, tasks]);
 
   const handleQuickClipboardParse = async () => {
     const clip = await Clipboard.getStringAsync();
@@ -268,6 +287,57 @@ export function TimelineScreen() {
             </View>
           </Pressable>
         </View>
+
+        {/* Upcoming Exam Countdown Strip */}
+        {upcomingExamTasks.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>🎯 考试 / 答辩倒计时</Text>
+              <Pressable
+                onPress={() => {
+                  setFocusTask(upcomingExamTasks[0]);
+                  setFocusModalOpen(true);
+                }}
+              >
+                <Text style={styles.sectionLink}>🍅 开始冲刺专注 ›</Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10 }}
+            >
+              {upcomingExamTasks.map((ex) => {
+                const diffMs = new Date(ex.dueAt).getTime() - now.getTime();
+                const daysLeft = Math.max(
+                  0,
+                  Math.ceil(diffMs / (24 * 3600 * 1000))
+                );
+                return (
+                  <Pressable
+                    key={ex.id}
+                    style={styles.examCard}
+                    onPress={() => setSelectedTask(ex)}
+                  >
+                    <View style={styles.examDaysBox}>
+                      <Text style={styles.examDaysNum}>{daysLeft}</Text>
+                      <Text style={styles.examDaysUnit}>天</Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.examTitle} numberOfLines={1}>
+                        {ex.title}
+                      </Text>
+                      <Text style={styles.examSub} numberOfLines={1}>
+                        {formatReadableDateTime(ex.dueAt)}
+                        {ex.location ? ` · @${ex.location}` : ''}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Today's Classes Strip */}
         <View style={styles.sectionBlock}>
@@ -684,6 +754,21 @@ export function TimelineScreen() {
                               </Text>
                             </View>
                           ) : null}
+                          {task.subtasks && task.subtasks.length > 0 ? (
+                            <View style={styles.checklistPill}>
+                              <Text style={styles.checklistPillText}>
+                                ☑ {task.subtasks.filter((s) => s.done).length}/
+                                {task.subtasks.length}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {task.recurrence && task.recurrence !== 'none' ? (
+                            <View style={styles.checklistPill}>
+                              <Text style={styles.checklistPillText}>
+                                🔁 {task.recurrence === 'daily' ? '每天' : '每周'}
+                              </Text>
+                            </View>
+                          ) : null}
                         </View>
 
                         {task.courseName || task.location ? (
@@ -772,6 +857,18 @@ export function TimelineScreen() {
       <TaskDetailModal
         task={selectedTask}
         onClose={() => setSelectedTask(null)}
+        onStartFocus={(t) => {
+          setFocusTask(t);
+          setFocusModalOpen(true);
+        }}
+      />
+
+      <FocusTimerModal
+        visible={focusModalOpen}
+        task={focusTask}
+        onClose={() => setFocusModalOpen(false)}
+        onCompleteTask={(id) => void toggleTaskStatus(id)}
+        onToast={showToast}
       />
     </View>
   );
@@ -1391,6 +1488,58 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 13,
     fontWeight: '600',
     color: THEME.textPrimary,
+  },
+  examCard: {
+    width: 215,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.surface,
+    borderRadius: 15,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: THEME.dangerSoft,
+    borderLeftWidth: 4,
+    borderLeftColor: THEME.danger,
+  },
+  examDaysBox: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    backgroundColor: THEME.dangerSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  examDaysNum: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: THEME.danger,
+  },
+  examDaysUnit: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.danger,
+    marginLeft: 1,
+  },
+  examTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  examSub: {
+    fontSize: 11,
+    color: THEME.textSecondary,
+  },
+  checklistPill: {
+    backgroundColor: THEME.surfaceSubtle,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  checklistPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.primary,
   },
 });
 }

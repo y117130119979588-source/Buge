@@ -62,9 +62,11 @@ import {
 } from '../domain/taskDiff.ts';
 import {
   formatActiveWeeks,
+  getUpcomingClassOccurrences,
   parseWeekExpression,
   pickCourseColor,
 } from '../domain/timetableMath.ts';
+import { getCountdownBadge } from '../domain/timelineGrouping.ts';
 
 export interface PendingReviewState {
   envelope: AIActionEnvelope;
@@ -597,11 +599,91 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [semester, showToast]
   );
 
+  // Keep Android Home Screen Widget snapshot synced locally in Paths.document/widget_snapshot.json
+  useEffect(() => {
+    if (!ready || !semester) return;
+    (async () => {
+      try {
+        const now = new Date();
+        const upcoming = getUpcomingClassOccurrences(courses, semester, now, 2);
+        const nextOcc = upcoming[0];
+        let nextClassTitle = '今日暂无后续课程';
+        let nextClassMeta = '放心安排自习与 DDL 冲刺';
+        if (nextOcc) {
+          const hh = String(nextOcc.classStartAt.getHours()).padStart(2, '0');
+          const mm = String(nextOcc.classStartAt.getMinutes()).padStart(2, '0');
+          const isToday =
+            nextOcc.classStartAt.getDate() === now.getDate() &&
+            nextOcc.classStartAt.getMonth() === now.getMonth();
+          nextClassTitle = `${isToday ? '今天' : '明天'} ${hh}:${mm} · ${nextOcc.course.name}`;
+          nextClassMeta = nextOcc.course.classroom
+            ? `@${nextOcc.course.classroom}`
+            : '点击打开课表查看详情';
+        }
+        const topTasks = tasks
+          .filter((t) => t.status !== 'done')
+          .sort(
+            (a, b) =>
+              new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime()
+          )
+          .slice(0, 3)
+          .map((t) => ({
+            title: t.title,
+            badge: getCountdownBadge(t, now).label,
+          }));
+        const snapshotFile = new File(Paths.document, 'widget_snapshot.json');
+        await snapshotFile.write(
+          JSON.stringify({
+            nextClassTitle,
+            nextClassMeta,
+            tasks: topTasks,
+            updatedAt: now.toISOString(),
+          })
+        );
+      } catch {
+        // Non-fatal
+      }
+    })();
+  }, [courses, ready, semester, tasks]);
+
   const toggleTaskStatus = useCallback(
     async (taskId: string) => {
       if (!semester) return;
       const existing = tasks.find((t) => t.id === taskId);
       if (!existing) return;
+
+      // Recurring task (daily / weekly): roll dueAt forward instead of archiving
+      if (
+        existing.status !== 'done' &&
+        (existing.recurrence === 'daily' || existing.recurrence === 'weekly')
+      ) {
+        const addDays = existing.recurrence === 'daily' ? 1 : 7;
+        const base = new Date(existing.dueAt);
+        const nextDue = new Date(
+          (Number.isNaN(base.getTime()) ? Date.now() : base.getTime()) +
+            addDays * 24 * 60 * 60 * 1000
+        );
+        const rolled: TaskItem = {
+          ...existing,
+          dueAt: nextDue.toISOString(),
+          status: 'todo',
+          subtasks: (existing.subtasks ?? []).map((s) => ({ ...s, done: false })),
+          updatedAt: new Date().toISOString(),
+        };
+        const synced = await syncTaskRemindersAndCalendar(
+          rolled,
+          semester.syncTasksToCalendar
+        );
+        await upsertTask({ ...rolled, ...synced });
+        setTasks(await getAllTasks());
+        showToast(
+          existing.recurrence === 'daily'
+            ? '🔁 每日重复任务已打卡，已自动排至明天'
+            : '🔁 每周重复任务已完成，已自动排至下周'
+        );
+        return;
+      }
+
       const nextStatus: TaskItem['status'] =
         existing.status === 'done' ? 'todo' : 'done';
       const updated: TaskItem = {
@@ -616,7 +698,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await upsertTask({ ...updated, ...synced });
       setTasks(await getAllTasks());
     },
-    [semester, tasks]
+    [semester, showToast, tasks]
   );
 
   const applyManualTaskEdit = useCallback(

@@ -17,7 +17,7 @@ import { CURRENT_BUILD_NUMBER } from '../services/updateCheckService.ts';
 const SEEN_VERSION_KEY = 'campus_seen_whats_new_version_v1';
 
 // Bump this release tag whenever major user-facing updates ship
-export const APP_RELEASE_KEY = `v1.0.${CURRENT_BUILD_NUMBER || 'latest'}_20261210`;
+export const APP_RELEASE_KEY = `v1.0.${CURRENT_BUILD_NUMBER || 'latest'}_20261210_v2`;
 
 export async function shouldAutoShowWhatsNew(): Promise<boolean> {
   try {
@@ -43,13 +43,18 @@ const WHATS_NEW_ITEMS: Array<{
 }> = [
   {
     icon: 'library',
-    title: '资料库内置直接翻阅（图片 / 文本 / PDF）',
-    desc: '点开资料不用跳出 App！图片支持左右滑动翻板书，文本/代码可调字号复制，PDF 缓存后支持离线翻页缩放，还可随时编辑分类与备注。',
+    title: '课表 ⇄ 资料库 & DDL 一键联动 + AI 提炼重点',
+    desc: '点开课表中的任意课程可直接查看本课未交 DDL、翻阅关联课件或现场拍板书入库；内置看图/文本阅读器支持「✨ AI提炼」把黑板/笔记总结存进备注供搜索！',
   },
   {
-    icon: 'color-palette',
-    title: '4 套视觉主题 + Nano Banana 生图 + 点击粒子特效',
-    desc: '新增极光靛蓝、樱花手帐、森系抹茶、深空暗夜 4 套主题，支持相册自选横幅或调用 Nano Banana 现场生图，屏幕点击绽放专属粒子特效。',
+    icon: 'flame',
+    title: '考试倒计时横幅 + 番茄自习钟 + 子任务/重复任务',
+    desc: '首页自动置顶考试/答辩大号倒计时，支持开启 25/45 分钟番茄专注钟；DDL 详情页支持拆分多步子任务 Checklist 及每日/每周重复周期。',
+  },
+  {
+    icon: 'apps',
+    title: '原生安卓桌面小组件 + 4 套主题 + 点击粒子特效',
+    desc: '长按手机桌面即可添加「不鸽 · 下一节与DDL」小组件；内置 4 套主题、Nano Banana 生图、点击特效、剪贴板/截图自动感应与 3 套计划布局。',
   },
   {
     icon: 'time',

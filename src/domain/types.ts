@@ -2,6 +2,14 @@ export type TaskPriority = 'high' | 'medium' | 'low';
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 export type InputSourceType = 'manual' | 'image' | 'text' | 'voice' | 'share';
 
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export type TaskRecurrence = 'none' | 'daily' | 'weekly';
+
 export interface TaskItem {
   id: string;
   title: string;
@@ -20,6 +28,8 @@ export interface TaskItem {
   revisionCount: number;
   createdAt: string;
   updatedAt: string;
+  subtasks?: TaskSubtask[];
+  recurrence?: TaskRecurrence;
 }
 
 export interface TaskSnapshot {
@@ -43,6 +53,8 @@ export interface TaskRevision {
 
 export type TaskPatch = Partial<TaskSnapshot> & {
   remindOffsetsMin?: number[];
+  subtasks?: TaskSubtask[];
+  recurrence?: TaskRecurrence;
 };
 
 export interface TaskDiffField {

@@ -10,10 +10,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { Directory, File, Paths } from 'expo-file-system';
 import { type ThemePalette } from '../theme/palette.ts';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
-import type { CourseItem } from '../domain/types.ts';
+import type { CourseItem, StudyResource } from '../domain/types.ts';
+import { ResourceViewerModal } from '../components/ResourceViewerModal.tsx';
 import {
   calculateFirstMondayFromCurrentWeek,
   formatActiveWeeks,
@@ -49,11 +51,15 @@ export function TimetableScreen() {
   const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     courses,
+    tasks,
+    resources,
     semester,
     submitToAI,
     runOfflineDemo,
     saveSingleCourse,
     removeCourse,
+    toggleTaskStatus,
+    addStudyResource,
     updateSemester,
     setActiveTab,
     showToast,
@@ -69,6 +75,8 @@ export function TimetableScreen() {
   const [weekCalibrateOpen, setWeekCalibrateOpen] = useState(false);
   const [calibrateWeekDraft, setCalibrateWeekDraft] = useState(actualCurrentWeek);
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
+  const [linkedViewingResource, setLinkedViewingResource] =
+    useState<StudyResource | null>(null);
   const [editTimeMode, setEditTimeMode] = useState<'period' | 'custom'>('period');
   const [customStartInput, setCustomStartInput] = useState('12:00');
   const [customEndInput, setCustomEndInput] = useState('13:00');
@@ -245,6 +253,78 @@ export function TimetableScreen() {
 
   const nowDate = new Date();
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+  const matchesCourseKeyword = (text: string, courseName: string) => {
+    const clean = courseName.replace(/[（(].*?[）)]/g, '').trim().toLowerCase();
+    if (!clean || clean.length < 2) return false;
+    const t = text.toLowerCase();
+    return t.includes(clean) || t.includes(clean.slice(0, Math.min(3, clean.length)));
+  };
+
+  const linkedTasksForEditing = useMemo(() => {
+    if (!editingCourse || !editingCourse.name.trim()) return [];
+    return tasks.filter(
+      (t) =>
+        t.status !== 'done' &&
+        (matchesCourseKeyword(t.courseName, editingCourse.name) ||
+          matchesCourseKeyword(t.title, editingCourse.name))
+    );
+  }, [editingCourse, tasks]);
+
+  const linkedResourcesForEditing = useMemo(() => {
+    if (!editingCourse || !editingCourse.name.trim()) return [];
+    return resources.filter(
+      (r) =>
+        matchesCourseKeyword(r.subject, editingCourse.name) ||
+        matchesCourseKeyword(r.title, editingCourse.name)
+    );
+  }, [editingCourse, resources]);
+
+  const handleQuickCaptureCoursePhoto = async () => {
+    if (!editingCourse || !editingCourse.name.trim()) {
+      showToast('请先填写课程名称');
+      return;
+    }
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        showToast('需要相机权限才能拍摄本课板书');
+        return;
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.9,
+      });
+      if (res.canceled || !res.assets || res.assets.length === 0) return;
+      const asset = res.assets[0];
+      const vaultDir = new Directory(Paths.document, 'study_vault');
+      if (!vaultDir.exists) {
+        vaultDir.create({ intermediates: true, idempotent: true });
+      }
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const rawTitle = `${editingCourse.name}_板书_${dateStr}.jpg`;
+      const safeName = `${Date.now()}_${rawTitle.replace(/[^\w.\-\u4e00-\u9fa5]/g, '_')}`;
+      let finalUri = asset.uri;
+      try {
+        const src = new File(asset.uri);
+        const dest = new File(vaultDir, safeName);
+        await src.copy(dest);
+        finalUri = dest.uri;
+      } catch {}
+
+      await addStudyResource({
+        title: rawTitle,
+        subject: editingCourse.name.trim(),
+        sourceType: 'wechat_local',
+        uriOrUrl: finalUri,
+        mimeType: 'image/jpeg',
+        tags: ['课堂板书', '课表直拍'],
+        notes: `在《${editingCourse.name}》课表页快捷拍摄归档`,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '拍照归档失败');
+    }
+  };
   const nowIndicatorTop =
     ((nowMinutes - TIMELINE_START_HOUR * 60) / 60) * TIMELINE_HOUR_HEIGHT;
   const showNowLine =
@@ -1082,6 +1162,78 @@ export function TimetableScreen() {
                 </>
               ) : null}
 
+              {/* Linked DDLs & Study Resources for this Course */}
+              {editingCourse.name.trim() ? (
+                <View style={styles.linkedCourseBox}>
+                  <View style={styles.linkedHeaderRow}>
+                    <Text style={styles.linkedBoxTitle}>
+                      📚 本课程关联资料与 DDL
+                    </Text>
+                    <Pressable
+                      style={styles.quickCamBtn}
+                      onPress={() => void handleQuickCaptureCoursePhoto()}
+                    >
+                      <Ionicons name="camera" size={13} color={THEME.primary} />
+                      <Text style={styles.quickCamBtnText}>拍本课板书</Text>
+                    </Pressable>
+                  </View>
+
+                  {linkedTasksForEditing.length > 0 ? (
+                    <View style={{ gap: 5 }}>
+                      <Text style={styles.linkedSubLabel}>
+                        待办 DDL（{linkedTasksForEditing.length}）
+                      </Text>
+                      {linkedTasksForEditing.slice(0, 3).map((t) => (
+                        <Pressable
+                          key={t.id}
+                          style={styles.linkedItemRow}
+                          onPress={() => void toggleTaskStatus(t.id)}
+                        >
+                          <Ionicons
+                            name="ellipse-outline"
+                            size={15}
+                            color={THEME.danger}
+                          />
+                          <Text style={styles.linkedItemText} numberOfLines={1}>
+                            {t.title}
+                          </Text>
+                          <Text style={styles.linkedActionHint}>完成</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {linkedResourcesForEditing.length > 0 ? (
+                    <View style={{ gap: 5 }}>
+                      <Text style={styles.linkedSubLabel}>
+                        已归档资料（{linkedResourcesForEditing.length}）
+                      </Text>
+                      {linkedResourcesForEditing.slice(0, 4).map((r) => (
+                        <Pressable
+                          key={r.id}
+                          style={styles.linkedItemRow}
+                          onPress={() => setLinkedViewingResource(r)}
+                        >
+                          <Ionicons
+                            name="document-text-outline"
+                            size={15}
+                            color={THEME.primary}
+                          />
+                          <Text style={styles.linkedItemText} numberOfLines={1}>
+                            {r.title}
+                          </Text>
+                          <Text style={styles.linkedActionHint}>翻阅 ›</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={styles.linkedEmptyText}>
+                      暂无关联资料，点右上角「拍本课板书」可直接拍照存入本课资料库。
+                    </Text>
+                  )}
+                </View>
+              ) : null}
+
               <View style={styles.modalFooter}>
                 <Pressable
                   style={styles.trashBtn}
@@ -1109,6 +1261,19 @@ export function TimetableScreen() {
           ) : null}
         </View>
       </Modal>
+
+      <ResourceViewerModal
+        visible={Boolean(linkedViewingResource)}
+        resource={linkedViewingResource}
+        siblingImages={linkedResourcesForEditing}
+        onClose={() => setLinkedViewingResource(null)}
+        onEdit={() => {
+          setLinkedViewingResource(null);
+          setEditingCourse(null);
+          setActiveTab('resources');
+        }}
+        onToast={showToast}
+      />
     </View>
   );
 }
@@ -1607,6 +1772,71 @@ function createStyles(THEME: ThemePalette) {
     paddingTop: 18,
     paddingBottom: 28,
     gap: 12,
+  },
+  linkedCourseBox: {
+    backgroundColor: THEME.bg,
+    borderRadius: 14,
+    padding: 11,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    marginTop: 4,
+  },
+  linkedHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  linkedBoxTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.textPrimary,
+  },
+  quickCamBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.primarySoft,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  quickCamBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  linkedSubLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  linkedItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: THEME.surface,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  linkedItemText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.textPrimary,
+  },
+  linkedActionHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  linkedEmptyText: {
+    fontSize: 11,
+    color: THEME.textMuted,
+    lineHeight: 16,
   },
 });
 }

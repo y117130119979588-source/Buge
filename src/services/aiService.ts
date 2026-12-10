@@ -631,3 +631,79 @@ export function buildInteractiveDemoEnvelope(
     ],
   };
 }
+
+export async function extractStudyResourceKeyPoints(params: {
+  title: string;
+  subject: string;
+  kind: 'image' | 'text';
+  imageBase64?: string;
+  textContent?: string;
+  config: AIProviderConfig;
+}): Promise<string> {
+  const { config } = params;
+  if (!config.apiKey.trim()) {
+    throw new Error('MISSING_API_KEY');
+  }
+
+  const base = config.baseUrl.replace(/\/+$/, '');
+  const endpoint = base.endsWith('/chat/completions')
+    ? base
+    : `${base}/chat/completions`;
+
+  const isImage = params.kind === 'image' && Boolean(params.imageBase64);
+  const model = (isImage ? config.visionModel : config.textModel).trim();
+  const sysPrompt =
+    '你是一名擅长整理大学课程复习笔记的学霸助教。请用简洁清晰的中文要点（3~6条，带核心概念、公式或考点关键词）总结这份学习资料，方便考前速览和关键词检索。不要输出多余寒暄。';
+
+  const userContent = isImage
+    ? [
+        {
+          type: 'image_url',
+          image_url: {
+            url: `data:image/jpeg;base64,${params.imageBase64}`,
+          },
+        },
+        {
+          type: 'text',
+          text: `课程：${params.subject}，资料名：${params.title}。请识别这张课堂板书/笔记图片中的核心知识点、公式与考点，整理成简洁要点。`,
+        },
+      ]
+    : `课程：${params.subject}，资料名：${params.title}。\n以下是资料内容（节选）：\n${(
+        params.textContent || ''
+      ).slice(0, 6000)}\n\n请提炼 3~6 条核心复习重点。`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: sysPrompt },
+          { role: 'user', content: userContent },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`AI 提炼失败 (HTTP ${resp.status}): ${errText.slice(0, 120)}`);
+    }
+    const json = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = json.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      throw new Error('AI 未返回有效重点内容');
+    }
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}

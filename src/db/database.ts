@@ -15,7 +15,7 @@ import {
 
 const DB_NAME = 'campus_ddl_assistant.db';
 const JSON_FALLBACK_FILENAME = 'campus_ddl_local_store_v1.json';
-const TARGET_SCHEMA_VERSION = 3;
+const TARGET_SCHEMA_VERSION = 4;
 
 export interface FullBackupPayload {
   schemaVersion: number;
@@ -279,6 +279,23 @@ async function migrateDb(db: SQLite.SQLiteDatabase): Promise<void> {
     await safeAlter(
       "ALTER TABLE courses ADD COLUMN specific_date TEXT NOT NULL DEFAULT '';"
     );
+    await db.execAsync('PRAGMA user_version = 3;');
+  }
+
+  if (currentVersion < 4) {
+    const safeAlter = async (sql: string) => {
+      try {
+        await db.execAsync(sql);
+      } catch {
+        // Column may already exist
+      }
+    };
+    await safeAlter(
+      "ALTER TABLE tasks ADD COLUMN subtasks_json TEXT NOT NULL DEFAULT '[]';"
+    );
+    await safeAlter(
+      "ALTER TABLE tasks ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none';"
+    );
     await db.execAsync(`PRAGMA user_version = ${TARGET_SCHEMA_VERSION};`);
   }
 }
@@ -399,6 +416,14 @@ function mapRowToTask(row: Record<string, unknown>): TaskItem {
     revisionCount: Number(row.revision_count ?? 0),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    subtasks: safeJsonParse<TaskItem['subtasks']>(
+      String(row.subtasks_json ?? '[]'),
+      []
+    ),
+    recurrence:
+      row.recurrence === 'daily' || row.recurrence === 'weekly'
+        ? row.recurrence
+        : 'none',
   };
 }
 
@@ -433,8 +458,9 @@ export async function upsertTask(task: TaskItem): Promise<void> {
     `INSERT OR REPLACE INTO tasks (
       id, title, course_name, due_at, location, priority, status, notes,
       remind_offsets_json, source_type, source_snippet, source_image_uri,
-      notification_ids_json, calendar_event_id, revision_count, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      notification_ids_json, calendar_event_id, revision_count, created_at, updated_at,
+      subtasks_json, recurrence
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       task.id,
       task.title,
@@ -453,6 +479,8 @@ export async function upsertTask(task: TaskItem): Promise<void> {
       task.revisionCount,
       task.createdAt,
       task.updatedAt,
+      JSON.stringify(task.subtasks ?? []),
+      task.recurrence ?? 'none',
     ]
   );
 }
