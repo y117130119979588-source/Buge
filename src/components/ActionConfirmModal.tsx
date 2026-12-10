@@ -83,6 +83,17 @@ export function ActionConfirmModal() {
   };
 
   const selectedActions = editableActions.filter((_, idx) => selectedMap[idx]);
+  const allSelected =
+    editableActions.length > 0 && selectedActions.length === editableActions.length;
+
+  const toggleSelectAll = () => {
+    const nextVal = !allSelected;
+    const nextMap: Record<number, boolean> = {};
+    editableActions.forEach((_, idx) => {
+      nextMap[idx] = nextVal;
+    });
+    setSelectedMap(nextMap);
+  };
 
   const handleConfirm = async () => {
     if (selectedActions.length === 0) {
@@ -110,6 +121,7 @@ export function ActionConfirmModal() {
     >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={styles.headerTitleWrap}>
               <Ionicons name="sparkles" size={20} color={THEME.primary} />
@@ -123,6 +135,22 @@ export function ActionConfirmModal() {
           <Text style={styles.summaryBanner}>
             {pendingReview.envelope.summary}
           </Text>
+
+          {editableActions.length > 1 ? (
+            <View style={styles.multiNodeBar}>
+              <View style={styles.multiNodeLeft}>
+                <Ionicons name="git-branch-outline" size={14} color={THEME.primary} />
+                <Text style={styles.multiNodeText}>
+                  已拆分为 {editableActions.length} 个独立节点，可按需勾选
+                </Text>
+              </View>
+              <Pressable style={styles.selectAllBtn} onPress={toggleSelectAll}>
+                <Text style={styles.selectAllBtnText}>
+                  {allSelected ? '取消全选' : '全选'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
           <ScrollView
             style={styles.list}
@@ -254,7 +282,11 @@ export function ActionConfirmModal() {
                           size={13}
                           color={THEME.primary}
                         />
-                        <Text style={styles.badgeNewText}>新增 DDL 日程</Text>
+                        <Text style={styles.badgeNewText}>
+                          {editableActions.length > 1
+                            ? `节点 ${idx + 1}/${editableActions.length} · 新增日程`
+                            : '新增 DDL 日程'}
+                        </Text>
                       </View>
                       <Ionicons
                         name={checked ? 'checkbox' : 'square-outline'}
@@ -270,6 +302,7 @@ export function ActionConfirmModal() {
                         updateCreateTaskField(idx, 'title', v)
                       }
                       placeholder="事项标题"
+                      placeholderTextColor={THEME.textMuted}
                     />
 
                     <View style={styles.inlineFields}>
@@ -280,6 +313,7 @@ export function ActionConfirmModal() {
                           updateCreateTaskField(idx, 'courseName', v)
                         }
                         placeholder="所属课程/社团"
+                        placeholderTextColor={THEME.textMuted}
                       />
                       <TextInput
                         style={[styles.subInput, { flex: 1 }]}
@@ -288,8 +322,15 @@ export function ActionConfirmModal() {
                           updateCreateTaskField(idx, 'location', v)
                         }
                         placeholder="地点/提交平台"
+                        placeholderTextColor={THEME.textMuted}
                       />
                     </View>
+
+                    {act.task.notes ? (
+                      <Text style={styles.notesPreview} numberOfLines={2}>
+                        备注：{act.task.notes}
+                      </Text>
+                    ) : null}
 
                     <View style={styles.duePreviewRow}>
                       <Ionicons
@@ -406,12 +447,66 @@ function createStyles(THEME: ThemePalette) {
   },
   sheet: {
     backgroundColor: THEME.bg,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     paddingHorizontal: 18,
-    paddingTop: 18,
+    paddingTop: 10,
     paddingBottom: 26,
-    maxHeight: '86%',
+    maxHeight: '88%',
+    borderTopWidth: 1,
+    borderColor: THEME.border,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: THEME.borderStrong,
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  multiNodeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  multiNodeLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  multiNodeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.textSecondary,
+  },
+  selectAllBtn: {
+    backgroundColor: THEME.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  selectAllBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  notesPreview: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: THEME.textSecondary,
+    backgroundColor: THEME.surfaceSubtle,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginBottom: 8,
   },
   headerRow: {
     flexDirection: 'row',

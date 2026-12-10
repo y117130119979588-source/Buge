@@ -324,6 +324,11 @@ ${JSON.stringify(compactTasks)}
   "summary": "简短中文总结识别结果",
   "actions": [
     // 1. 新建 DDL / 作业 / 考试 / 活动日程：
+    // 【极其重要 - 多时间节点自动拆分规则】：
+    //   当一条通知/截图/剪贴板内容里包含 2 个及以上关键时间节点（例如：“报名截止时间 + 正式活动/比赛时间”、“初赛交稿 + 决赛答辩”、“笔试 + 面试”、“缴费截止 + 考试时间”），
+    //   严禁合并成 1 条 CREATE_TASK 或把第二个时间藏在 notes 里！
+    //   必须拆分为多条独立的 CREATE_TASK，按时间先后排列，并在标题前加上清晰阶段前缀（如“【报名截止】XX活动”、“【正式活动】XX活动”、“【初赛提交】XX大赛”），
+    //   其中“正式活动/讲座/会议”的 dueAt 设为活动开始时间并在 notes 中标明完整起止时段与关联的另一阶段时间，方便用户在确认弹窗中自由勾选保留或取消某一条。
     {
       "type": "CREATE_TASK",
       "task": {
@@ -453,7 +458,7 @@ export async function analyzeWithMultimodalAI(
         ? '请逐列（周一至周日）严格对照表头与左侧节次横线，把这张完整大学课表图片精确解析为 PARSE_TIMETABLE JSON（特别注意核对 3 节连堂如 5-7 节、9-11 节的真实跨度，切勿把相邻列的课程串到空白列）；并同时输出 PARSE_BELL_SCHEDULE 同步左侧每小节的精确起止时间。'
         : hint === 'bell_schedule'
         ? '请把这张学校作息时间表解析为 PARSE_BELL_SCHEDULE JSON 数据。'
-        : '请识别图中所有通知、DDL变更、日程或闹钟信息，并输出标准 JSON。')) +
+        : '请识别图中所有通知、DDL变更、日程或闹钟信息，并输出标准 JSON。如果同一通知包含多个关键时间节点（如报名截止 + 正式活动），请按阶段拆分为多条独立 CREATE_TASK。')) +
     multiImageNote;
 
   userContent.push({

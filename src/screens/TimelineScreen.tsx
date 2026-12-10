@@ -205,9 +205,10 @@ export function TimelineScreen() {
       <ImageBackground
         source={THEME.heroImage}
         style={styles.heroCard}
-        imageStyle={{ borderRadius: 20 }}
+        imageStyle={{ borderRadius: 22 }}
         resizeMode="cover"
       >
+        <View style={styles.heroScrim}>
         <View style={styles.heroTop}>
           <View>
             <Text style={styles.heroDate}>{todayLabel}</Text>
@@ -255,6 +256,7 @@ export function TimelineScreen() {
             <Text style={styles.heroStatNum}>{resources.length}</Text>
             <Text style={styles.heroStatLabel}>复习资料</Text>
           </Pressable>
+        </View>
         </View>
       </ImageBackground>
 
@@ -711,7 +713,18 @@ export function TimelineScreen() {
                   return (
                     <Pressable
                       key={task.id}
-                      style={styles.taskCard}
+                      style={[
+                        styles.taskCard,
+                        {
+                          borderLeftWidth: 3.5,
+                          borderLeftColor:
+                            task.priority === 'high'
+                              ? THEME.danger
+                              : task.priority === 'low'
+                              ? THEME.teal
+                              : THEME.primary,
+                        },
+                      ]}
                       onPress={() => setSelectedTask(task)}
                     >
                       <Pressable
@@ -901,10 +914,20 @@ function createStyles(THEME: ThemePalette) {
     marginTop: 8,
     marginBottom: 10,
     backgroundColor: THEME.heroFallbackBg,
-    borderRadius: 20,
-    padding: 15,
-    gap: 12,
-    elevation: 4,
+    borderRadius: 22,
+    overflow: 'hidden',
+    elevation: 5,
+    shadowColor: '#0F172A',
+    shadowOpacity: THEME.isDark ? 0.35 : 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+  },
+  heroScrim: {
+    backgroundColor: THEME.isDark
+      ? 'rgba(9, 14, 26, 0.36)'
+      : 'rgba(15, 23, 42, 0.24)',
+    padding: 16,
+    gap: 13,
   },
   heroTop: {
     flexDirection: 'row',
@@ -914,22 +937,26 @@ function createStyles(THEME: ThemePalette) {
   heroDate: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#C7D2FE',
+    color: THEME.heroEyebrowColor,
+    letterSpacing: 0.3,
   },
   heroTitle: {
-    fontSize: 21,
+    fontSize: 22,
     fontWeight: '800',
     color: '#FFFFFF',
     marginTop: 2,
+    letterSpacing: 0.2,
   },
   heroWeekBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 11,
+    backgroundColor: 'rgba(15, 23, 42, 0.32)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 11,
+    borderRadius: 12,
   },
   heroWeekText: {
     fontSize: 12,
@@ -938,13 +965,15 @@ function createStyles(THEME: ThemePalette) {
   },
   heroStatsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 9,
   },
   heroStatTile: {
     flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderRadius: 12,
-    paddingVertical: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 14,
+    paddingVertical: 9,
     alignItems: 'center',
   },
   heroStatNum: {
@@ -1006,10 +1035,15 @@ function createStyles(THEME: ThemePalette) {
     alignItems: 'center',
     gap: 9,
     backgroundColor: THEME.surface,
-    padding: 11,
-    borderRadius: 14,
+    padding: 12,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: THEME.border,
+    elevation: THEME.isDark ? 0 : 2,
+    shadowColor: '#0F172A',
+    shadowOpacity: THEME.isDark ? 0 : 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
   },
   quickIconCircle: {
     width: 34,
@@ -1121,7 +1155,7 @@ function createStyles(THEME: ThemePalette) {
   alarmStripText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#115E59',
+    color: THEME.teal,
     flex: 1,
   },
   alarmReBtn: {
@@ -1211,11 +1245,16 @@ function createStyles(THEME: ThemePalette) {
     flexDirection: 'row',
     alignItems: 'flex-start',
     backgroundColor: THEME.surface,
-    borderRadius: 15,
+    borderRadius: 16,
     padding: 13,
     borderWidth: 1,
     borderColor: THEME.border,
     gap: 10,
+    elevation: THEME.isDark ? 0 : 2,
+    shadowColor: '#0F172A',
+    shadowOpacity: THEME.isDark ? 0 : 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
   },
   taskCardDone: {
     opacity: 0.68,
