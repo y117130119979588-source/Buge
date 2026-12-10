@@ -21,9 +21,11 @@ import { CampusMapModal } from '../components/CampusMapModal.tsx';
 import {
   calculateFirstMondayFromCurrentWeek,
   formatActiveWeeks,
+  getBreakBandForMinute,
   getCurrentAcademicWeek,
   getDateForWeekAndDay,
   getIsoWeekday,
+  getPeriodTopY,
   hasCustomTime,
   isCourseActiveInWeek,
   mapMinutesToPeriodGridY,
@@ -36,6 +38,7 @@ import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
 const DAY_HEADERS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const ROW_HEIGHT = 54;
+const BREAK_ROW_HEIGHT = 44;
 const TIMELINE_START_HOUR = 7;
 const TIMELINE_END_HOUR = 23;
 const TIMELINE_HOUR_HEIGHT = 54;
@@ -686,21 +689,37 @@ export function TimetableScreen() {
           contentContainerStyle={{ paddingBottom: 20 }}
         >
           <View style={styles.gridBody}>
-            {/* Left Period & Bell Time Axis */}
+            {/* Left Period & Bell Time Axis (with 午休 & 晚饭 Break Bands) */}
             <View style={styles.leftAxisCol}>
               {Array.from({ length: 12 }, (_, idx) => {
                 const pNum = idx + 1;
                 const bell = periods.find((b) => b.period === pNum);
+                const nextBell = periods.find((b) => b.period === pNum + 1);
                 return (
-                  <View key={pNum} style={styles.axisCell}>
-                    <Text style={styles.axisPeriodNum}>{pNum}</Text>
-                    <Text style={styles.axisBellText}>
-                      {bell?.startTime ?? ''}
-                    </Text>
-                    {bell?.endTime ? (
-                      <Text style={styles.axisBellEndText}>{bell.endTime}</Text>
+                  <React.Fragment key={pNum}>
+                    <View style={styles.axisCell}>
+                      <Text style={styles.axisPeriodNum}>{pNum}</Text>
+                      <Text style={styles.axisBellText}>
+                        {bell?.startTime ?? ''}
+                      </Text>
+                      {bell?.endTime ? (
+                        <Text style={styles.axisBellEndText}>{bell.endTime}</Text>
+                      ) : null}
+                    </View>
+                    {pNum === 4 || pNum === 8 ? (
+                      <View style={styles.axisBreakCell}>
+                        <Text style={styles.axisBreakTitle}>
+                          {pNum === 4 ? '午休' : '晚饭'}
+                        </Text>
+                        <Text style={styles.axisBellEndText}>
+                          {bell?.endTime ?? (pNum === 4 ? '11:35' : '17:05')}
+                        </Text>
+                        <Text style={styles.axisBellEndText}>
+                          {nextBell?.startTime ?? (pNum === 4 ? '13:30' : '18:00')}
+                        </Text>
+                      </View>
                     ) : null}
-                  </View>
+                  </React.Fragment>
                 );
               })}
             </View>
@@ -726,26 +745,47 @@ export function TimetableScreen() {
 
               return (
                 <View key={`col_${isoDay}`} style={styles.dayColumn}>
-                  {/* Background faint grid cells */}
-                  {Array.from({ length: 12 }, (__, rIdx) => (
-                    <Pressable
-                      key={`cell_${isoDay}_${rIdx}`}
-                      style={styles.bgGridCell}
-                      onLongPress={() => openNewCourseEditor(isoDay, rIdx + 1)}
-                    />
-                  ))}
+                  {/* Background faint grid cells + 午休/晚饭 break bands */}
+                  {Array.from({ length: 12 }, (__, rIdx) => {
+                    const pNum = rIdx + 1;
+                    return (
+                      <React.Fragment key={`cell_${isoDay}_${rIdx}`}>
+                        <Pressable
+                          style={styles.bgGridCell}
+                          onLongPress={() => openNewCourseEditor(isoDay, pNum)}
+                        />
+                        {pNum === 4 || pNum === 8 ? (
+                          <Pressable
+                            style={styles.bgBreakCell}
+                            onLongPress={() =>
+                              openNewCourseEditor(isoDay, pNum + 1, {
+                                start: pNum === 4 ? '12:00' : '17:15',
+                                end: pNum === 4 ? '13:00' : '17:55',
+                                oneOff: true,
+                              })
+                            }
+                          >
+                            <Text style={styles.bgBreakWatermark}>
+                              {pNum === 4 ? '午休' : '晚饭'}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </React.Fragment>
+                    );
+                  })}
 
                   {/* Positioned Course Blocks */}
                   {sortedForRender.map((course) => {
                     const isActive = semester
                       ? isCourseActiveInWeek(course, viewingWeek, semester)
                       : course.activeWeeks.includes(viewingWeek);
-                    const top = (course.startPeriod - 1) * ROW_HEIGHT + 2;
-                    const span = Math.max(
-                      1,
-                      course.endPeriod - course.startPeriod + 1
-                    );
-                    const height = span * ROW_HEIGHT - 4;
+                    const top =
+                      getPeriodTopY(course.startPeriod, ROW_HEIGHT, BREAK_ROW_HEIGHT) +
+                      2;
+                    const bottom =
+                      getPeriodTopY(course.endPeriod, ROW_HEIGHT, BREAK_ROW_HEIGHT) +
+                      ROW_HEIGHT;
+                    const height = Math.max(ROW_HEIGHT - 4, bottom - top - 2);
 
                     return (
                       <Pressable
@@ -804,17 +844,32 @@ export function TimetableScreen() {
                     .filter((ev) => ev.dayOfWeek === isoDay)
                     .map((ev) => {
                       const range = resolveCourseTimeRange(ev, periods);
-                      const top = mapMinutesToPeriodGridY(
-                        range.startMin,
-                        periods,
-                        ROW_HEIGHT
-                      );
-                      const bottom = mapMinutesToPeriodGridY(
-                        range.endMin,
-                        periods,
-                        ROW_HEIGHT
-                      );
-                      const height = Math.max(36, bottom - top - 2);
+                      const startBand = getBreakBandForMinute(range.startMin, periods);
+                      const endBand = getBreakBandForMinute(range.endMin, periods);
+                      const inSingleBreak = startBand && startBand === endBand;
+                      const top = inSingleBreak
+                        ? (startBand === 'lunch'
+                            ? 4 * ROW_HEIGHT
+                            : 8 * ROW_HEIGHT + BREAK_ROW_HEIGHT) + 2
+                        : mapMinutesToPeriodGridY(
+                            range.startMin,
+                            periods,
+                            ROW_HEIGHT,
+                            12,
+                            BREAK_ROW_HEIGHT
+                          );
+                      const bottom = inSingleBreak
+                        ? top + BREAK_ROW_HEIGHT - 4
+                        : mapMinutesToPeriodGridY(
+                            range.endMin,
+                            periods,
+                            ROW_HEIGHT,
+                            12,
+                            BREAK_ROW_HEIGHT
+                          );
+                      const height = inSingleBreak
+                        ? BREAK_ROW_HEIGHT - 4
+                        : Math.max(36, bottom - top - 2);
                       return (
                         <Pressable
                           key={`pev_${ev.id}`}
@@ -863,19 +918,38 @@ export function TimetableScreen() {
                         d.isSameDayRange && d.startMin !== null
                           ? d.startMin
                           : d.dueMin;
-                      const top = mapMinutesToPeriodGridY(
-                        startAnchor,
-                        periods,
-                        ROW_HEIGHT
-                      );
+                      const breakBand = getBreakBandForMinute(startAnchor, periods);
+                      const isBreakSinglePoint =
+                        !d.isSameDayRange && breakBand !== null;
+                      const isBreakRange =
+                        d.isSameDayRange &&
+                        breakBand !== null &&
+                        getBreakBandForMinute(d.dueMin, periods) === breakBand;
+
+                      const top =
+                        isBreakSinglePoint || isBreakRange
+                          ? (breakBand === 'lunch'
+                              ? 4 * ROW_HEIGHT
+                              : 8 * ROW_HEIGHT + BREAK_ROW_HEIGHT) + 2
+                          : mapMinutesToPeriodGridY(
+                              startAnchor,
+                              periods,
+                              ROW_HEIGHT,
+                              12,
+                              BREAK_ROW_HEIGHT
+                            );
                       const rangeHeight =
-                        d.isSameDayRange && d.startMin !== null
+                        isBreakSinglePoint || isBreakRange
+                          ? BREAK_ROW_HEIGHT - 4
+                          : d.isSameDayRange && d.startMin !== null
                           ? Math.max(
                               36,
                               mapMinutesToPeriodGridY(
                                 d.dueMin,
                                 periods,
-                                ROW_HEIGHT
+                                ROW_HEIGHT,
+                                12,
+                                BREAK_ROW_HEIGHT
                               ) -
                                 top -
                                 2
@@ -1736,6 +1810,20 @@ function createStyles(THEME: ThemePalette) {
     borderBottomWidth: 0.5,
     borderBottomColor: THEME.border,
   },
+  axisBreakCell: {
+    height: BREAK_ROW_HEIGHT,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: THEME.surfaceSubtle,
+    borderBottomWidth: 0.8,
+    borderTopWidth: 0.5,
+    borderColor: THEME.border,
+  },
+  axisBreakTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: THEME.primary,
+  },
   axisPeriodNum: {
     fontSize: 12,
     fontWeight: '700',
@@ -1756,6 +1844,21 @@ function createStyles(THEME: ThemePalette) {
     height: ROW_HEIGHT,
     borderBottomWidth: 0.5,
     borderBottomColor: '#E8EEF5',
+  },
+  bgBreakCell: {
+    height: BREAK_ROW_HEIGHT,
+    backgroundColor: THEME.isDark ? 'rgba(129, 140, 248, 0.06)' : 'rgba(79, 70, 229, 0.04)',
+    borderBottomWidth: 0.8,
+    borderTopWidth: 0.5,
+    borderColor: THEME.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bgBreakWatermark: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: THEME.textMuted,
+    opacity: 0.55,
   },
   courseBlock: {
     position: 'absolute',

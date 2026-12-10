@@ -272,16 +272,54 @@ export function resolveCourseTimeRange(
   };
 }
 
+export function getPeriodTopY(
+  period: number,
+  rowHeight: number,
+  breakRowHeight = 0
+): number {
+  let y = (period - 1) * rowHeight;
+  if (period >= 5) y += breakRowHeight; // 午休带（第4与第5节之间）
+  if (period >= 9) y += breakRowHeight; // 晚饭带（第8与第9节之间）
+  return y;
+}
+
+export function getBreakBandForMinute(
+  minuteOfDay: number,
+  bellSchedule: BellPeriod[]
+): 'lunch' | 'dinner' | null {
+  const list = bellSchedule.length > 0 ? bellSchedule : DEFAULT_BELL_SCHEDULE;
+  const p4 = list.find((b) => b.period === 4);
+  const p5 = list.find((b) => b.period === 5);
+  if (p4 && p5) {
+    const lunchStart = timeToMinutes(p4.endTime);
+    const lunchEnd = timeToMinutes(p5.startTime);
+    if (minuteOfDay > lunchStart && minuteOfDay < lunchEnd) {
+      return 'lunch';
+    }
+  }
+  const p8 = list.find((b) => b.period === 8);
+  const p9 = list.find((b) => b.period === 9);
+  if (p8 && p9) {
+    const dinnerStart = timeToMinutes(p8.endTime);
+    const dinnerEnd = timeToMinutes(p9.startTime);
+    if (minuteOfDay > dinnerStart && minuteOfDay < dinnerEnd) {
+      return 'dinner';
+    }
+  }
+  return null;
+}
+
 /**
  * Maps an arbitrary minute-of-day (e.g. 12:00 = 720) to a vertical Y coordinate
- * on the 12-period timetable grid, interpolating smoothly inside periods and snapping
- * cleanly onto the boundary between periods during breaks (like lunch 11:35–13:30).
+ * on the 12-period timetable grid (optionally with dedicated Lunch and Dinner break bands
+ * between periods 4–5 and 8–9), preventing lunch/dinner DDLs from overlapping classes.
  */
 export function mapMinutesToPeriodGridY(
   minuteOfDay: number,
   bellSchedule: BellPeriod[],
   rowHeight: number,
-  totalPeriods = 12
+  totalPeriods = 12,
+  breakRowHeight = 0
 ): number {
   const sorted = [...(bellSchedule.length > 0 ? bellSchedule : DEFAULT_BELL_SCHEDULE)]
     .filter((b) => b.period >= 1 && b.period <= totalPeriods)
@@ -294,6 +332,7 @@ export function mapMinutesToPeriodGridY(
 
   if (sorted.length === 0) return 2;
 
+  const totalHeight = totalPeriods * rowHeight + breakRowHeight * 2;
   const first = sorted[0];
   if (minuteOfDay <= first.startMin) {
     return 2;
@@ -301,26 +340,30 @@ export function mapMinutesToPeriodGridY(
 
   const last = sorted[sorted.length - 1];
   if (minuteOfDay >= last.endMin) {
-    return Math.max(2, totalPeriods * rowHeight - 30);
+    return Math.max(2, totalHeight - 32);
   }
 
   for (let i = 0; i < sorted.length; i++) {
     const cur = sorted[i];
+    const curTop = getPeriodTopY(cur.period, rowHeight, breakRowHeight);
     if (minuteOfDay >= cur.startMin && minuteOfDay <= cur.endMin) {
       const span = Math.max(1, cur.endMin - cur.startMin);
       const frac = (minuteOfDay - cur.startMin) / span;
-      return (cur.period - 1 + frac) * rowHeight;
+      return curTop + frac * rowHeight;
     }
     const next = sorted[i + 1];
     if (next && minuteOfDay > cur.endMin && minuteOfDay < next.startMin) {
-      // During break between period cur and period next: place near the boundary
       const breakSpan = Math.max(1, next.startMin - cur.endMin);
       const frac = (minuteOfDay - cur.endMin) / breakSpan;
-      return (cur.period - 0.15 + frac * 0.15) * rowHeight;
+      if (breakRowHeight > 0 && (cur.period === 4 || cur.period === 8)) {
+        const bandTop = curTop + rowHeight;
+        return bandTop + frac * breakRowHeight;
+      }
+      return curTop + rowHeight - 6 + frac * 6;
     }
   }
 
-  return Math.max(2, totalPeriods * rowHeight - 30);
+  return Math.max(2, totalHeight - 32);
 }
 
 export function getDateForWeekAndDay(

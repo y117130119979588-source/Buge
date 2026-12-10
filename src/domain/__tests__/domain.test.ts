@@ -9,6 +9,8 @@ import {
   isoWeekdayToAndroidCalendarDay,
   resolveCourseTimeRange,
   isCourseActiveInWeek,
+  getBreakBandForMinute,
+  getPeriodTopY,
   mapMinutesToPeriodGridY,
   DEFAULT_BELL_SCHEDULE,
 } from '../timetableMath.ts';
@@ -497,13 +499,21 @@ test('inferSemesterLabel and getResourceSemesterLabel classify autumn/spring sem
 
 test('mapMinutesToPeriodGridY maps in-period, lunch-break, and late-night times monotonically', () => {
   const rowH = 56;
-  const yMorning = mapMinutesToPeriodGridY(8 * 60 + 20, DEFAULT_BELL_SCHEDULE, rowH);
-  const yLunch = mapMinutesToPeriodGridY(12 * 60 + 30, DEFAULT_BELL_SCHEDULE, rowH);
-  const yAfternoon = mapMinutesToPeriodGridY(14 * 60 + 30, DEFAULT_BELL_SCHEDULE, rowH);
-  const yLate = mapMinutesToPeriodGridY(23 * 60 + 59, DEFAULT_BELL_SCHEDULE, rowH);
+  const breakH = 44;
+  const yMorning = mapMinutesToPeriodGridY(8 * 60 + 20, DEFAULT_BELL_SCHEDULE, rowH, 12, breakH);
+  const yLunch = mapMinutesToPeriodGridY(12 * 60 + 30, DEFAULT_BELL_SCHEDULE, rowH, 12, breakH);
+  const yPeriod5 = getPeriodTopY(5, rowH, breakH);
+  const yDinner = mapMinutesToPeriodGridY(18 * 60 + 5, DEFAULT_BELL_SCHEDULE, rowH, 12, breakH);
+  const yPeriod9 = getPeriodTopY(9, rowH, breakH);
+  const yLate = mapMinutesToPeriodGridY(23 * 60 + 59, DEFAULT_BELL_SCHEDULE, rowH, 12, breakH);
 
+  assert.equal(getBreakBandForMinute(12 * 60, DEFAULT_BELL_SCHEDULE), 'lunch');
+  assert.equal(getBreakBandForMinute(18 * 60 + 5, DEFAULT_BELL_SCHEDULE), 'dinner');
+  assert.equal(getBreakBandForMinute(14 * 60, DEFAULT_BELL_SCHEDULE), null);
   assert.ok(yMorning >= 0 && yMorning < rowH);
-  assert.ok(yLunch > 3 * rowH && yLunch <= 4.1 * rowH);
-  assert.ok(yAfternoon > yLunch);
-  assert.ok(yLate > yAfternoon && yLate <= 12 * rowH);
+  // Lunch time sits strictly inside the lunch break band (between period 4 end and period 5 top)
+  assert.ok(yLunch >= 4 * rowH && yLunch < yPeriod5);
+  // Dinner time sits strictly inside the dinner break band (between period 8 end and period 9 top)
+  assert.ok(yDinner >= 8 * rowH + breakH && yDinner < yPeriod9);
+  assert.ok(yLate > yPeriod9);
 });
