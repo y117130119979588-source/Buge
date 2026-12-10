@@ -7,7 +7,7 @@ export const CURRENT_BUILD_NUMBER = Number(
 );
 
 export const DEFAULT_GITHUB_REPO = (
-  process.env.EXPO_PUBLIC_GITHUB_REPO || ''
+  process.env.EXPO_PUBLIC_GITHUB_REPO || 'y117130119979588-source/Buge'
 ).trim();
 
 export async function loadSavedGithubRepo(): Promise<string> {
