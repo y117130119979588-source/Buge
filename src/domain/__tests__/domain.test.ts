@@ -9,6 +9,7 @@ import {
   isoWeekdayToAndroidCalendarDay,
   resolveCourseTimeRange,
   isCourseActiveInWeek,
+  mapMinutesToPeriodGridY,
   DEFAULT_BELL_SCHEDULE,
 } from '../timetableMath.ts';
 import {
@@ -492,4 +493,17 @@ test('inferSemesterLabel and getResourceSemesterLabel classify autumn/spring sem
     }),
     '2026秋'
   );
+});
+
+test('mapMinutesToPeriodGridY maps in-period, lunch-break, and late-night times monotonically', () => {
+  const rowH = 56;
+  const yMorning = mapMinutesToPeriodGridY(8 * 60 + 20, DEFAULT_BELL_SCHEDULE, rowH);
+  const yLunch = mapMinutesToPeriodGridY(12 * 60 + 30, DEFAULT_BELL_SCHEDULE, rowH);
+  const yAfternoon = mapMinutesToPeriodGridY(14 * 60 + 30, DEFAULT_BELL_SCHEDULE, rowH);
+  const yLate = mapMinutesToPeriodGridY(23 * 60 + 59, DEFAULT_BELL_SCHEDULE, rowH);
+
+  assert.ok(yMorning >= 0 && yMorning < rowH);
+  assert.ok(yLunch > 3 * rowH && yLunch <= 4.1 * rowH);
+  assert.ok(yAfternoon > yLunch);
+  assert.ok(yLate > yAfternoon && yLate <= 12 * rowH);
 });

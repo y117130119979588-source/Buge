@@ -26,6 +26,7 @@ import {
   getIsoWeekday,
   hasCustomTime,
   isCourseActiveInWeek,
+  mapMinutesToPeriodGridY,
   normalizeHHMM,
   parseWeekExpression,
   pickCourseColor,
@@ -263,6 +264,7 @@ export function TimetableScreen() {
         if (t.status === 'done') return false;
         const d = new Date(t.dueAt);
         if (Number.isNaN(d.getTime())) return false;
+        if (t.recurrence === 'weekly') return true;
         const dueWeek = getCurrentAcademicWeek(d, semester.firstMondayDate);
         if (dueWeek === viewingWeek) return true;
         if (t.startAt) {
@@ -579,7 +581,13 @@ export function TimetableScreen() {
                 <Text
                   style={[styles.customEventChipTime, { color: THEME.danger }]}
                 >
-                  🚩 {DAY_HEADERS[item.isoDay - 1]} {item.dueTime} 截止
+                  {item.isSameDayRange ? '⏱️' : '🚩'} {DAY_HEADERS[item.isoDay - 1]}{' '}
+                  {item.dueTime}
+                  {item.task.recurrence === 'weekly'
+                    ? ' 每周'
+                    : item.isSameDayRange
+                    ? ''
+                    : ' 截止'}
                 </Text>
                 <Text style={styles.customEventChipName} numberOfLines={1}>
                   {item.task.title}
@@ -790,6 +798,119 @@ export function TimetableScreen() {
                       </Pressable>
                     );
                   })}
+
+                  {/* Weekly / Custom-Time Events & Routines directly inside Period Grid */}
+                  {customEventsThisWeek
+                    .filter((ev) => ev.dayOfWeek === isoDay)
+                    .map((ev) => {
+                      const range = resolveCourseTimeRange(ev, periods);
+                      const top = mapMinutesToPeriodGridY(
+                        range.startMin,
+                        periods,
+                        ROW_HEIGHT
+                      );
+                      const bottom = mapMinutesToPeriodGridY(
+                        range.endMin,
+                        periods,
+                        ROW_HEIGHT
+                      );
+                      const height = Math.max(36, bottom - top - 2);
+                      return (
+                        <Pressable
+                          key={`pev_${ev.id}`}
+                          style={[
+                            styles.courseBlock,
+                            {
+                              top: Math.max(2, top),
+                              height,
+                              backgroundColor: `${ev.colorTag}28`,
+                              borderLeftWidth: 3.5,
+                              borderLeftColor: ev.colorTag,
+                              borderWidth: 1,
+                              borderColor: ev.colorTag,
+                              borderStyle: 'dashed',
+                            },
+                          ]}
+                          onPress={() => openExistingCourseEditor(ev)}
+                        >
+                          <Text
+                            style={[
+                              styles.timelineBlockTime,
+                              { color: ev.colorTag },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            ⏱️ {range.startTime}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.blockTitle,
+                              { color: THEME.textPrimary },
+                            ]}
+                            numberOfLines={2}
+                          >
+                            {ev.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+
+                  {/* Weekly DDL & Recurring Tasks directly inside Period Grid */}
+                  {ddlTasksThisWeek
+                    .filter((d) => d.isoDay === isoDay)
+                    .map((d) => {
+                      const startAnchor =
+                        d.isSameDayRange && d.startMin !== null
+                          ? d.startMin
+                          : d.dueMin;
+                      const top = mapMinutesToPeriodGridY(
+                        startAnchor,
+                        periods,
+                        ROW_HEIGHT
+                      );
+                      const rangeHeight =
+                        d.isSameDayRange && d.startMin !== null
+                          ? Math.max(
+                              36,
+                              mapMinutesToPeriodGridY(
+                                d.dueMin,
+                                periods,
+                                ROW_HEIGHT
+                              ) -
+                                top -
+                                2
+                            )
+                          : undefined;
+                      return (
+                        <Pressable
+                          key={`pddl_${d.task.id}`}
+                          style={[
+                            styles.timelineDdlBlock,
+                            rangeHeight !== undefined
+                              ? { top: Math.max(2, top), height: rangeHeight }
+                              : { top: Math.max(2, top) },
+                          ]}
+                          onPress={() => setSelectedDdlTask(d.task)}
+                        >
+                          <Text style={styles.timelineDdlTime} numberOfLines={1}>
+                            {d.task.recurrence === 'weekly'
+                              ? '🔁'
+                              : d.isSameDayRange
+                              ? '⏱️'
+                              : '🚩'}{' '}
+                            {d.dueTime}
+                          </Text>
+                          <Text
+                            style={styles.timelineDdlTitle}
+                            numberOfLines={
+                              rangeHeight && rangeHeight >= 52 ? 2 : 1
+                            }
+                          >
+                            {d.task.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                 </View>
               );
             })}

@@ -272,6 +272,57 @@ export function resolveCourseTimeRange(
   };
 }
 
+/**
+ * Maps an arbitrary minute-of-day (e.g. 12:00 = 720) to a vertical Y coordinate
+ * on the 12-period timetable grid, interpolating smoothly inside periods and snapping
+ * cleanly onto the boundary between periods during breaks (like lunch 11:35–13:30).
+ */
+export function mapMinutesToPeriodGridY(
+  minuteOfDay: number,
+  bellSchedule: BellPeriod[],
+  rowHeight: number,
+  totalPeriods = 12
+): number {
+  const sorted = [...(bellSchedule.length > 0 ? bellSchedule : DEFAULT_BELL_SCHEDULE)]
+    .filter((b) => b.period >= 1 && b.period <= totalPeriods)
+    .sort((a, b) => a.period - b.period)
+    .map((b) => ({
+      period: b.period,
+      startMin: timeToMinutes(b.startTime),
+      endMin: timeToMinutes(b.endTime),
+    }));
+
+  if (sorted.length === 0) return 2;
+
+  const first = sorted[0];
+  if (minuteOfDay <= first.startMin) {
+    return 2;
+  }
+
+  const last = sorted[sorted.length - 1];
+  if (minuteOfDay >= last.endMin) {
+    return Math.max(2, totalPeriods * rowHeight - 30);
+  }
+
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i];
+    if (minuteOfDay >= cur.startMin && minuteOfDay <= cur.endMin) {
+      const span = Math.max(1, cur.endMin - cur.startMin);
+      const frac = (minuteOfDay - cur.startMin) / span;
+      return (cur.period - 1 + frac) * rowHeight;
+    }
+    const next = sorted[i + 1];
+    if (next && minuteOfDay > cur.endMin && minuteOfDay < next.startMin) {
+      // During break between period cur and period next: place near the boundary
+      const breakSpan = Math.max(1, next.startMin - cur.endMin);
+      const frac = (minuteOfDay - cur.endMin) / breakSpan;
+      return (cur.period - 0.15 + frac * 0.15) * rowHeight;
+    }
+  }
+
+  return Math.max(2, totalPeriods * rowHeight - 30);
+}
+
 export function getDateForWeekAndDay(
   firstMondayDate: string,
   academicWeek: number,
