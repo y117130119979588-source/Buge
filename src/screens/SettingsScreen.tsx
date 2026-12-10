@@ -51,6 +51,7 @@ import {
   pickCustomWallpaperFromGallery,
   resolveGeminiApiKey,
 } from '../services/themeWallpaperService.ts';
+import { WhatsNewAndGuideModal } from '../components/WhatsNewAndGuideModal.tsx';
 
 const WALLPAPER_PROMPT_CHIPS = [
   '日系动漫天台黄昏晚霞',
@@ -97,6 +98,9 @@ export function SettingsScreen() {
   const [showNanoPanel, setShowNanoPanel] = useState(false);
   const [nanoPrompt, setNanoPrompt] = useState('日系动漫天台黄昏晚霞');
   const [generatingWallpaper, setGeneratingWallpaper] = useState(false);
+  const [guideModalTab, setGuideModalTab] = useState<'whats_new' | 'guide' | null>(
+    null
+  );
 
   useEffect(() => {
     setDraftAi(aiConfig);
@@ -287,6 +291,24 @@ export function SettingsScreen() {
       showsVerticalScrollIndicator={false}
     >
       <Text style={styles.pageTitle}>设置与智能引擎</Text>
+
+      {/* Quick Entry: Changelog & Usage Guide */}
+      <View style={styles.guideEntryRow}>
+        <Pressable
+          style={[styles.secondaryActionBtn, { flex: 1 }]}
+          onPress={() => setGuideModalTab('whats_new')}
+        >
+          <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
+          <Text style={styles.secondaryActionText}>查看更新日志</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.secondaryActionBtn, { flex: 1 }]}
+          onPress={() => setGuideModalTab('guide')}
+        >
+          <Ionicons name="book-outline" size={15} color={THEME.primary} />
+          <Text style={styles.secondaryActionText}>应用使用指南</Text>
+        </Pressable>
+      </View>
 
       {/* 0. Visual Theme Style Switcher */}
       <View style={styles.card}>
@@ -1123,6 +1145,12 @@ export function SettingsScreen() {
         ) : null}
         </View>
       ) : null}
+
+      <WhatsNewAndGuideModal
+        visible={Boolean(guideModalTab)}
+        initialTab={guideModalTab ?? 'whats_new'}
+        onClose={() => setGuideModalTab(null)}
+      />
     </ScrollView>
   );
 }
@@ -1591,6 +1619,10 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 13,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  guideEntryRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
 });
 }

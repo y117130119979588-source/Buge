@@ -26,6 +26,11 @@ import { ActionConfirmModal } from './src/components/ActionConfirmModal.tsx';
 import { TimetablePreviewModal } from './src/components/TimetablePreviewModal.tsx';
 import { TapEffectOverlay } from './src/components/TapEffectOverlay.tsx';
 import {
+  WhatsNewAndGuideModal,
+  markWhatsNewSeen,
+  shouldAutoShowWhatsNew,
+} from './src/components/WhatsNewAndGuideModal.tsx';
+import {
   checkNewClipboardNotice,
   checkRecentScreenshot,
   loadAutoDetectPrefs,
@@ -48,7 +53,17 @@ function MainShell() {
   const insets = useSafeAreaInsets();
   const [detectedCandidate, setDetectedCandidate] =
     useState<AutoDetectedCandidate | null>(null);
+  const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const appStateRef = useRef(AppState.currentState);
+
+  useEffect(() => {
+    if (!ready) return;
+    shouldAutoShowWhatsNew()
+      .then((show) => {
+        if (show) setWhatsNewVisible(true);
+      })
+      .catch(() => {});
+  }, [ready]);
 
   const runAutoDetectScan = useCallback(async () => {
     try {
@@ -271,9 +286,17 @@ function MainShell() {
         })}
       </View>
 
-      {/* Modals for Diff Review & Timetable Grid Preview */}
+      {/* Modals for Diff Review, Timetable Grid Preview & What's New Guide */}
       <ActionConfirmModal />
       <TimetablePreviewModal />
+      <WhatsNewAndGuideModal
+        visible={whatsNewVisible}
+        initialTab="whats_new"
+        onClose={() => {
+          setWhatsNewVisible(false);
+          void markWhatsNewSeen();
+        }}
+      />
     </View>
   );
 }
