@@ -42,12 +42,12 @@ export const AI_PROVIDER_PRESETS: ProviderPresetMeta[] = [
   },
   {
     id: 'deepseek',
-    name: 'DeepSeek 官方 (国内直连 · 纯文本/闹钟)',
-    subtitle: '粘贴群通知排期与定闹钟极强；纯文本模型不支持直接传截图',
+    name: 'DeepSeek 官方 · deepseek-flash (国内直连 · 图文全能)',
+    subtitle: 'deepseek-flash 原生支持看图/识课表，deepseek-chat 文本排期极快极便宜',
     baseUrl: 'https://api.deepseek.com/v1',
-    visionModel: 'deepseek-chat',
+    visionModel: 'deepseek-flash',
     textModel: 'deepseek-chat',
-    supportsVision: false,
+    supportsVision: true,
   },
   {
     id: 'dashscope',
@@ -113,10 +113,19 @@ export async function loadAIConfig(): Promise<AIProviderConfig> {
     const upgradeModel = (m: string) =>
       m.trim() === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : m;
 
-    merged.visionModel = upgradeModel(merged.visionModel);
+    merged.visionModel =
+      merged.presetId === 'deepseek' && merged.visionModel.trim() === 'deepseek-chat'
+        ? 'deepseek-flash'
+        : upgradeModel(merged.visionModel);
     merged.textModel = upgradeModel(merged.textModel);
 
     const profiles = { ...(merged.profiles ?? {}) };
+    if (profiles.deepseek && profiles.deepseek.visionModel.trim() === 'deepseek-chat') {
+      profiles.deepseek = {
+        ...profiles.deepseek,
+        visionModel: 'deepseek-flash',
+      };
+    }
     if (profiles.gemini) {
       profiles.gemini = {
         ...profiles.gemini,
