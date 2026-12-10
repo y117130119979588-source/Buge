@@ -22,6 +22,8 @@ import { extractAndValidateAIEnvelope } from '../aiJsonParser.ts';
 import { computeLongScreenshotSlices } from '../imageSliceMath.ts';
 import {
   classifyResourcePreview,
+  getResourceSemesterLabel,
+  inferSemesterLabel,
   isCodeLikeFilename,
   parseTagsInput,
 } from '../resourceClassifier.ts';
@@ -465,4 +467,25 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
     assert.equal(duringBadge.label, '进行中 · 剩1h');
     assert.equal(duringBadge.urgency, 'critical');
   }
+});
+
+test('inferSemesterLabel and getResourceSemesterLabel classify autumn/spring semesters accurately', () => {
+  assert.equal(inferSemesterLabel('2026-09-07'), '2026秋');
+  assert.equal(inferSemesterLabel('2026-12-10T10:00:00+08:00'), '2026秋');
+  assert.equal(inferSemesterLabel('2027-01-12'), '2026秋');
+  assert.equal(inferSemesterLabel('2027-03-01'), '2027春');
+  assert.equal(
+    getResourceSemesterLabel({
+      semesterLabel: '大二上',
+      createdAt: '2026-12-10T00:00:00Z',
+    }),
+    '大二上'
+  );
+  assert.equal(
+    getResourceSemesterLabel({
+      semesterLabel: '',
+      createdAt: '2026-10-15T00:00:00Z',
+    }),
+    '2026秋'
+  );
 });

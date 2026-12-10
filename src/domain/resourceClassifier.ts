@@ -55,3 +55,53 @@ export function parseTagsInput(raw: string): string[] {
     )
   ).slice(0, 6);
 }
+
+/**
+ * Infers a Chinese university semester label like "2026秋" or "2027春" from a date/ISO string.
+ * Aug–Dec -> YYYY秋; Jan -> (YYYY-1)秋; Feb–Jul -> YYYY春.
+ */
+export function inferSemesterLabel(dateOrIso?: string | Date): string {
+  let d: Date;
+  if (dateOrIso instanceof Date) {
+    d = dateOrIso;
+  } else if (typeof dateOrIso === 'string' && dateOrIso.trim()) {
+    d = new Date(dateOrIso.trim());
+  } else {
+    d = new Date();
+  }
+  if (Number.isNaN(d.getTime())) {
+    d = new Date();
+  }
+  const year = d.getFullYear();
+  const month = d.getMonth() + 1; // 1..12
+  if (month >= 8) return `${year}秋`;
+  if (month === 1) return `${year - 1}秋`;
+  return `${year}春`;
+}
+
+export function getResourceSemesterLabel(
+  item: Pick<StudyResource, 'semesterLabel' | 'createdAt'>,
+  fallbackDate?: string
+): string {
+  const explicit = (item.semesterLabel ?? '').trim();
+  if (explicit) return explicit;
+  return inferSemesterLabel(item.createdAt || fallbackDate);
+}
+
+export function buildSemesterPresets(currentSemesterLabel: string): string[] {
+  const presets = [
+    currentSemesterLabel,
+    '2026秋',
+    '2027春',
+    '2026春',
+    '2025秋',
+    '大一上',
+    '大一下',
+    '大二上',
+    '大二下',
+    '大三上',
+    '大三下',
+    '考研/考证',
+  ];
+  return Array.from(new Set(presets.filter(Boolean)));
+}

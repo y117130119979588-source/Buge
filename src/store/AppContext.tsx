@@ -24,6 +24,7 @@ import type {
   TaskRevision,
 } from '../domain/types.ts';
 import {
+  batchUpdateStudyResourceSemester,
   deleteCourseById,
   deleteRevisionById,
   deleteStudyResourceById,
@@ -67,6 +68,7 @@ import {
   pickCourseColor,
 } from '../domain/timetableMath.ts';
 import { getCountdownBadge } from '../domain/timelineGrouping.ts';
+import { inferSemesterLabel } from '../domain/resourceClassifier.ts';
 
 export interface PendingReviewState {
   envelope: AIActionEnvelope;
@@ -99,6 +101,7 @@ interface AppContextValue {
   cancelAIRequest: () => void;
   addStudyResource: (res: Omit<StudyResource, 'id' | 'createdAt'>) => Promise<void>;
   updateStudyResource: (res: StudyResource) => Promise<void>;
+  archiveResourcesToSemester: (ids: string[], semesterLabel: string) => Promise<void>;
   removeStudyResource: (id: string) => Promise<void>;
   showToast: (msg: string) => void;
   clearPendingReview: () => void;
@@ -277,6 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             id: makeId('res'),
             title: fileName,
             subject: matchedCourse?.name || '微信归档资料',
+            semesterLabel: inferSemesterLabel(semester?.firstMondayDate),
             sourceType: 'wechat_local',
             uriOrUrl: finalUri,
             mimeType,
@@ -866,16 +870,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addStudyResource = useCallback(
     async (draft: Omit<StudyResource, 'id' | 'createdAt'>) => {
+      const defaultSem = inferSemesterLabel(semester?.firstMondayDate);
       const item: StudyResource = {
         ...draft,
+        semesterLabel: draft.semesterLabel?.trim() || defaultSem,
         id: makeId('res'),
         createdAt: new Date().toISOString(),
       };
       await upsertStudyResource(item);
       setResources(await getAllStudyResources());
-      showToast(`📁 已归档至「${item.subject}」资料库`);
+      showToast(`📁 已归档至「${item.semesterLabel} · ${item.subject}」`);
     },
-    [showToast]
+    [semester?.firstMondayDate, showToast]
   );
 
   const updateStudyResource = useCallback(
@@ -883,6 +889,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await upsertStudyResource(updated);
       setResources(await getAllStudyResources());
       showToast(`已更新资料「${updated.title}」`);
+    },
+    [showToast]
+  );
+
+  const archiveResourcesToSemester = useCallback(
+    async (ids: string[], semesterLabel: string) => {
+      const clean = semesterLabel.trim();
+      if (!clean || ids.length === 0) return;
+      await batchUpdateStudyResourceSemester(ids, clean);
+      setResources(await getAllStudyResources());
+      showToast(`📦 已将 ${ids.length} 份资料归档至「${clean}」`);
     },
     [showToast]
   );
@@ -931,6 +948,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cancelAIRequest,
         addStudyResource,
         updateStudyResource,
+        archiveResourcesToSemester,
         removeStudyResource,
         showToast,
         clearPendingReview: () => setPendingReview(null),

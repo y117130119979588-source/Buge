@@ -201,6 +201,8 @@ export interface StudyResource {
   id: string;
   title: string;
   subject: string;
+  /** 归档学期标签，如 "2026秋"、"2027春"、"大二上" */
+  semesterLabel?: string;
   sourceType: ResourceSourceType;
   uriOrUrl: string;
   mimeType: string;

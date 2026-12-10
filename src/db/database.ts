@@ -15,7 +15,7 @@ import {
 
 const DB_NAME = 'campus_ddl_assistant.db';
 const JSON_FALLBACK_FILENAME = 'campus_ddl_local_store_v1.json';
-const TARGET_SCHEMA_VERSION = 5;
+const TARGET_SCHEMA_VERSION = 6;
 
 export interface FullBackupPayload {
   schemaVersion: number;
@@ -323,6 +323,20 @@ async function migrateDb(db: SQLite.SQLiteDatabase): Promise<void> {
     };
     await safeAlter(
       "ALTER TABLE tasks ADD COLUMN start_at TEXT NOT NULL DEFAULT '';"
+    );
+    await db.execAsync('PRAGMA user_version = 5;');
+  }
+
+  if (currentVersion < 6) {
+    const safeAlter = async (sql: string) => {
+      try {
+        await db.execAsync(sql);
+      } catch {
+        // Column may already exist
+      }
+    };
+    await safeAlter(
+      "ALTER TABLE study_resources ADD COLUMN semester_label TEXT NOT NULL DEFAULT '';"
     );
     await db.execAsync(`PRAGMA user_version = ${TARGET_SCHEMA_VERSION};`);
   }
@@ -844,18 +858,22 @@ export async function getAllStudyResources(): Promise<StudyResource[]> {
   const rows = await db.getAllAsync<Record<string, unknown>>(
     'SELECT * FROM study_resources ORDER BY created_at DESC;'
   );
-  return rows.map((r) => ({
-    id: String(r.id),
-    title: String(r.title),
-    subject: String(r.subject ?? '未分类'),
-    sourceType:
-      (r.source_type as StudyResource['sourceType']) || 'wechat_local',
-    uriOrUrl: String(r.uri_or_url),
-    mimeType: String(r.mime_type ?? ''),
-    tags: safeJsonParse<string[]>(String(r.tags_json), []),
-    notes: String(r.notes ?? ''),
-    createdAt: String(r.created_at),
-  }));
+  return rows.map((r) => {
+    const sem = String(r.semester_label ?? '').trim();
+    return {
+      id: String(r.id),
+      title: String(r.title),
+      subject: String(r.subject ?? '未分类'),
+      semesterLabel: sem || undefined,
+      sourceType:
+        (r.source_type as StudyResource['sourceType']) || 'wechat_local',
+      uriOrUrl: String(r.uri_or_url),
+      mimeType: String(r.mime_type ?? ''),
+      tags: safeJsonParse<string[]>(String(r.tags_json), []),
+      notes: String(r.notes ?? ''),
+      createdAt: String(r.created_at),
+    };
+  });
 }
 
 export async function upsertStudyResource(
@@ -875,12 +893,13 @@ export async function upsertStudyResource(
 
   await db.runAsync(
     `INSERT OR REPLACE INTO study_resources
-      (id, title, subject, source_type, uri_or_url, mime_type, tags_json, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      (id, title, subject, semester_label, source_type, uri_or_url, mime_type, tags_json, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       res.id,
       res.title,
       res.subject,
+      res.semesterLabel ?? '',
       res.sourceType,
       res.uriOrUrl,
       res.mimeType,
@@ -889,6 +908,33 @@ export async function upsertStudyResource(
       res.createdAt,
     ]
   );
+}
+
+export async function batchUpdateStudyResourceSemester(
+  ids: string[],
+  semesterLabel: string
+): Promise<void> {
+  if (ids.length === 0) return;
+  const cleanLabel = semesterLabel.trim();
+  const db = await getSqliteDb();
+  if (!db) {
+    const store = await loadJsonStore();
+    const idSet = new Set(ids);
+    const next = (store.resources ?? []).map((r) =>
+      idSet.has(r.id) ? { ...r, semesterLabel: cleanLabel || undefined } : r
+    );
+    await persistJsonStore({ ...store, resources: next });
+    return;
+  }
+
+  await db.withTransactionAsync(async () => {
+    for (const id of ids) {
+      await db.runAsync(
+        'UPDATE study_resources SET semester_label = ? WHERE id = ?;',
+        [cleanLabel, id]
+      );
+    }
+  });
 }
 
 export async function deleteStudyResourceById(id: string): Promise<void> {

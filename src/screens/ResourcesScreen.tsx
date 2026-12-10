@@ -19,7 +19,10 @@ import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { ResourceSourceType, StudyResource } from '../domain/types.ts';
 import {
+  buildSemesterPresets,
   classifyResourcePreview,
+  getResourceSemesterLabel,
+  inferSemesterLabel,
   parseTagsInput,
 } from '../domain/resourceClassifier.ts';
 import { ResourceViewerModal } from '../components/ResourceViewerModal.tsx';
@@ -82,16 +85,32 @@ export function ResourcesScreen() {
   const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     courses,
+    semester,
     resources,
     addStudyResource,
     updateStudyResource,
+    archiveResourcesToSemester,
     removeStudyResource,
     showToast,
   } = useAppStore();
 
+  const currentSemesterLabel = useMemo(
+    () => inferSemesterLabel(semester?.firstMondayDate),
+    [semester?.firstMondayDate]
+  );
+  const semesterPresets = useMemo(
+    () => buildSemesterPresets(currentSemesterLabel),
+    [currentSemesterLabel]
+  );
+
+  const [selectedSemester, setSelectedSemester] = useState('全部学期');
   const [selectedSubject, setSelectedSubject] = useState('全部');
   const [searchQuery, setSearchQuery] = useState('');
   const [driveModalOpen, setDriveModalOpen] = useState(false);
+
+  // Batch archive to semester modal
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [archiveTargetSemester, setArchiveTargetSemester] = useState('');
 
   // In-app viewer state
   const [viewingResourceId, setViewingResourceId] = useState<string | null>(null);
@@ -102,6 +121,7 @@ export function ResourcesScreen() {
   );
   const [editTitle, setEditTitle] = useState('');
   const [editSubject, setEditSubject] = useState('');
+  const [editSemester, setEditSemester] = useState('');
   const [editTagsText, setEditTagsText] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
@@ -109,6 +129,7 @@ export function ResourcesScreen() {
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkSubject, setLinkSubject] = useState('');
+  const [linkSemester, setLinkSemester] = useState('');
   const [linkNotes, setLinkNotes] = useState('');
 
   const knownCourseNames = useMemo(
@@ -116,28 +137,69 @@ export function ResourcesScreen() {
     [courses]
   );
 
+  const semesterStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    counts.set(currentSemesterLabel, 0);
+    for (const r of resources) {
+      const sem = getResourceSemesterLabel(r, semester?.firstMondayDate);
+      counts.set(sem, (counts.get(sem) ?? 0) + 1);
+    }
+    const list = Array.from(counts.entries()).sort((a, b) => {
+      if (a[0] === currentSemesterLabel) return -1;
+      if (b[0] === currentSemesterLabel) return 1;
+      return b[0].localeCompare(a[0]);
+    });
+    return list;
+  }, [currentSemesterLabel, resources, semester?.firstMondayDate]);
+
+  const resourcesInSemester = useMemo(() => {
+    if (selectedSemester === '全部学期') return resources;
+    return resources.filter(
+      (r) =>
+        getResourceSemesterLabel(r, semester?.firstMondayDate) ===
+        selectedSemester
+    );
+  }, [resources, selectedSemester, semester?.firstMondayDate]);
+
   const subjectPills = useMemo(() => {
     const set = new Set<string>(['全部']);
-    resources.forEach((r) => set.add(r.subject));
-    knownCourseNames.forEach((n) => set.add(n));
+    resourcesInSemester.forEach((r) => set.add(r.subject));
+    if (
+      selectedSemester === '全部学期' ||
+      selectedSemester === currentSemesterLabel
+    ) {
+      knownCourseNames.forEach((n) => set.add(n));
+    }
     return Array.from(set);
-  }, [knownCourseNames, resources]);
+  }, [
+    currentSemesterLabel,
+    knownCourseNames,
+    resourcesInSemester,
+    selectedSemester,
+  ]);
 
   const filteredResources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return resources.filter((item) => {
+    return resourcesInSemester.filter((item) => {
       if (selectedSubject !== '全部' && item.subject !== selectedSubject) {
         return false;
       }
       if (!q) return true;
+      const sem = getResourceSemesterLabel(item, semester?.firstMondayDate);
       return (
         item.title.toLowerCase().includes(q) ||
         item.subject.toLowerCase().includes(q) ||
+        sem.toLowerCase().includes(q) ||
         item.tags.some((t) => t.toLowerCase().includes(q)) ||
         item.notes.toLowerCase().includes(q)
       );
     });
-  }, [resources, searchQuery, selectedSubject]);
+  }, [
+    resourcesInSemester,
+    searchQuery,
+    selectedSubject,
+    semester?.firstMondayDate,
+  ]);
 
   const viewingResource = useMemo(
     () => resources.find((r) => r.id === viewingResourceId) ?? null,
@@ -156,6 +218,7 @@ export function ResourcesScreen() {
     setEditingResource(item);
     setEditTitle(item.title);
     setEditSubject(item.subject);
+    setEditSemester(getResourceSemesterLabel(item, semester?.firstMondayDate));
     setEditTagsText(item.tags.join(', '));
     setEditNotes(item.notes);
   };
@@ -164,15 +227,33 @@ export function ResourcesScreen() {
     if (!editingResource) return;
     const nextTitle = editTitle.trim() || editingResource.title;
     const nextSubject = editSubject.trim() || '通用复习资料';
+    const nextSemester = editSemester.trim() || currentSemesterLabel;
     const nextTags = parseTagsInput(editTagsText);
     await updateStudyResource({
       ...editingResource,
       title: nextTitle,
       subject: nextSubject,
+      semesterLabel: nextSemester,
       tags: nextTags,
       notes: editNotes.trim(),
     });
     setEditingResource(null);
+  };
+
+  const handleBatchArchiveToSemester = async () => {
+    const targetSem = archiveTargetSemester.trim();
+    if (!targetSem) {
+      showToast('请选择或输入要归档的目标学期名称');
+      return;
+    }
+    const ids = filteredResources.map((r) => r.id);
+    if (ids.length === 0) {
+      showToast('当前列表没有可归档的资料');
+      return;
+    }
+    await archiveResourcesToSemester(ids, targetSem);
+    setSelectedSemester(targetSem);
+    setArchiveModalOpen(false);
   };
 
   const handleConfirmDelete = (item: StudyResource) => {
@@ -253,6 +334,10 @@ export function ResourcesScreen() {
         await addStudyResource({
           title: rawName,
           subject,
+          semesterLabel:
+            selectedSemester !== '全部学期'
+              ? selectedSemester
+              : currentSemesterLabel,
           sourceType: 'wechat_local',
           uriOrUrl: finalUri,
           mimeType: asset.mimeType || 'image/jpeg',
@@ -310,6 +395,10 @@ export function ResourcesScreen() {
         await addStudyResource({
           title: asset.name,
           subject,
+          semesterLabel:
+            selectedSemester !== '全部学期'
+              ? selectedSemester
+              : currentSemesterLabel,
           sourceType: 'wechat_local',
           uriOrUrl: finalUri,
           mimeType: asset.mimeType || 'application/octet-stream',
@@ -343,6 +432,11 @@ export function ResourcesScreen() {
     await addStudyResource({
       title,
       subject: linkSubject.trim() || inferred.subject,
+      semesterLabel:
+        linkSemester.trim() ||
+        (selectedSemester !== '全部学期'
+          ? selectedSemester
+          : currentSemesterLabel),
       sourceType: isDrive ? 'google_drive' : 'web_link',
       uriOrUrl: url.startsWith('http') ? url : `https://${url}`,
       mimeType: 'text/uri-list',
@@ -353,6 +447,7 @@ export function ResourcesScreen() {
     setLinkTitle('');
     setLinkUrl('');
     setLinkSubject('');
+    setLinkSemester('');
     setLinkNotes('');
     setDriveModalOpen(false);
   };
@@ -491,6 +586,87 @@ export function ResourcesScreen() {
         ) : null}
       </View>
 
+      {/* Semester Archive Filter Bar */}
+      <View style={styles.semesterBarRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.semesterPillRow}
+          style={{ flex: 1 }}
+        >
+          <Pressable
+            style={[
+              styles.semesterPill,
+              selectedSemester === '全部学期' && styles.semesterPillActive,
+            ]}
+            onPress={() => {
+              setSelectedSemester('全部学期');
+              setSelectedSubject('全部');
+            }}
+          >
+            <Ionicons
+              name="school-outline"
+              size={13}
+              color={
+                selectedSemester === '全部学期' ? '#FFFFFF' : THEME.primary
+              }
+            />
+            <Text
+              style={[
+                styles.semesterPillText,
+                selectedSemester === '全部学期' &&
+                  styles.semesterPillTextActive,
+              ]}
+            >
+              全部学期 ({resources.length})
+            </Text>
+          </Pressable>
+
+          {semesterStats.map(([sem, count]) => {
+            const active = selectedSemester === sem;
+            return (
+              <Pressable
+                key={sem}
+                style={[
+                  styles.semesterPill,
+                  active && styles.semesterPillActive,
+                ]}
+                onPress={() => {
+                  setSelectedSemester(sem);
+                  setSelectedSubject('全部');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.semesterPillText,
+                    active && styles.semesterPillTextActive,
+                  ]}
+                >
+                  {sem} ({count})
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {filteredResources.length > 0 ? (
+          <Pressable
+            style={styles.archiveActionBtn}
+            onPress={() => {
+              setArchiveTargetSemester(
+                selectedSemester !== '全部学期'
+                  ? selectedSemester
+                  : currentSemesterLabel
+              );
+              setArchiveModalOpen(true);
+            }}
+          >
+            <Ionicons name="archive-outline" size={14} color={THEME.primary} />
+            <Text style={styles.archiveActionText}>归档学期</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -556,6 +732,11 @@ export function ResourcesScreen() {
                     {item.title}
                   </Text>
                   <View style={styles.resTagsRow}>
+                    <View style={styles.semTag}>
+                      <Text style={styles.semTagText}>
+                        🎓 {getResourceSemesterLabel(item, semester?.firstMondayDate)}
+                      </Text>
+                    </View>
                     <View style={styles.subjTag}>
                       <Text style={styles.subjTagText}>{item.subject}</Text>
                     </View>
@@ -667,6 +848,30 @@ export function ResourcesScreen() {
               </ScrollView>
             ) : null}
 
+            <Text style={styles.label}>所属学期（默认当前学期 {currentSemesterLabel}）</Text>
+            <TextInput
+              style={styles.input}
+              value={linkSemester}
+              onChangeText={setLinkSemester}
+              placeholder={currentSemesterLabel}
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 4 }}
+            >
+              {semesterPresets.slice(0, 6).map((sem) => (
+                <Pressable
+                  key={`link_sem_${sem}`}
+                  style={styles.quickPickChip}
+                  onPress={() => setLinkSemester(sem)}
+                >
+                  <Text style={styles.quickPickText}>{sem}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
             <Pressable style={styles.saveLinkBtn} onPress={handleSaveDriveLink}>
               <Text style={styles.saveLinkBtnText}>保存并归档至资料库</Text>
             </Pressable>
@@ -726,6 +931,30 @@ export function ResourcesScreen() {
               </ScrollView>
             ) : null}
 
+            <Text style={styles.label}>所属学期</Text>
+            <TextInput
+              style={styles.input}
+              value={editSemester}
+              onChangeText={setEditSemester}
+              placeholder={currentSemesterLabel}
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 4 }}
+            >
+              {semesterPresets.map((sem) => (
+                <Pressable
+                  key={`edit_sem_${sem}`}
+                  style={styles.quickPickChip}
+                  onPress={() => setEditSemester(sem)}
+                >
+                  <Text style={styles.quickPickText}>{sem}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
             <Text style={styles.label}>标签（用逗号或空格分隔）</Text>
             <TextInput
               style={styles.input}
@@ -772,6 +1001,73 @@ export function ResourcesScreen() {
         </View>
       </Modal>
 
+      {/* Batch Archive Current Filtered Resources into a Semester */}
+      <Modal
+        visible={archiveModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setArchiveModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>📦 按学期一键归档资料</Text>
+              <Pressable onPress={() => setArchiveModalOpen(false)}>
+                <Ionicons name="close" size={22} color={THEME.textSecondary} />
+              </Pressable>
+            </View>
+            <Text style={styles.archiveHintText}>
+              将当前筛选出的 {filteredResources.length} 份资料统一归档到指定学期，结课后切换新学期时资料依然井井有条。
+            </Text>
+            <Text style={styles.label}>目标学期名称</Text>
+            <TextInput
+              style={styles.input}
+              value={archiveTargetSemester}
+              onChangeText={setArchiveTargetSemester}
+              placeholder="例如：2026秋、2027春、大二上"
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 6 }}
+            >
+              {semesterPresets.map((sem) => {
+                const active = archiveTargetSemester.trim() === sem;
+                return (
+                  <Pressable
+                    key={`arch_sem_${sem}`}
+                    style={[
+                      styles.quickPickChip,
+                      active && { backgroundColor: THEME.primary },
+                    ]}
+                    onPress={() => setArchiveTargetSemester(sem)}
+                  >
+                    <Text
+                      style={[
+                        styles.quickPickText,
+                        active && { color: '#FFFFFF' },
+                      ]}
+                    >
+                      {sem}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              style={styles.saveLinkBtn}
+              onPress={handleBatchArchiveToSemester}
+            >
+              <Text style={styles.saveLinkBtnText}>
+                确认将 {filteredResources.length} 份资料归档至「
+                {archiveTargetSemester.trim() || '...'}」
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* In-App Fullscreen Resource Viewer (Images / Text / PDF / Web / External) */}
       <ResourceViewerModal
         visible={Boolean(viewingResource)}
@@ -790,6 +1086,71 @@ function createStyles(THEME: ThemePalette) {
   container: {
     flex: 1,
     backgroundColor: THEME.bg,
+  },
+  semesterBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    gap: 8,
+  },
+  semesterPillRow: {
+    gap: 7,
+    alignItems: 'center',
+    paddingRight: 4,
+  },
+  semesterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  semesterPillActive: {
+    backgroundColor: THEME.primary,
+    borderColor: THEME.primary,
+  },
+  semesterPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  semesterPillTextActive: {
+    color: '#FFFFFF',
+  },
+  archiveActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 11,
+  },
+  archiveActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  semTag: {
+    backgroundColor: THEME.tealSoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  semTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.teal,
+  },
+  archiveHintText: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: THEME.textSecondary,
   },
   heroCard: {
     marginHorizontal: 14,
