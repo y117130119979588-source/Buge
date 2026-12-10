@@ -9,7 +9,17 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.campus.ddlassistant"
+      "bundleIdentifier": "com.campus.ddlassistant",
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于拍摄教务课表、作息时间表和课堂板书照片",
+        "NSPhotoLibraryUsageDescription": "用于选择聊天截图、课表图片、自定义主题横幅，以及自动感应刚截的新图",
+        "NSPhotoLibraryAddUsageDescription": "用于保存生成的主题横幅和资料图片到相册",
+        "NSMicrophoneUsageDescription": "用于按住说话语音输入日程、作业与提醒",
+        "NSCalendarsUsageDescription": "用于将 DDL 任务和课程表同步到 iPhone 系统日历防遗漏",
+        "NSCalendarsFullAccessUsageDescription": "用于将 DDL 任务和课程表同步到 iPhone 系统日历防遗漏",
+        "NSRemindersUsageDescription": "用于创建课前和作业截止提醒",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.campus.ddlassistant",

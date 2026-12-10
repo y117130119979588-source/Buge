@@ -96,6 +96,7 @@ interface AppContextValue {
   setActiveTab: (tab: 'timeline' | 'timetable' | 'resources' | 'settings') => void;
   cancelAIRequest: () => void;
   addStudyResource: (res: Omit<StudyResource, 'id' | 'createdAt'>) => Promise<void>;
+  updateStudyResource: (res: StudyResource) => Promise<void>;
   removeStudyResource: (id: string) => Promise<void>;
   showToast: (msg: string) => void;
   clearPendingReview: () => void;
@@ -698,6 +699,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           weekLabel: d.weekExpr?.trim() || formatActiveWeeks(activeWeeks),
           colorTag: pickCourseColor(d.name.trim()),
           notes: (d.notes ?? '').trim(),
+          itemType: d.itemType ?? 'course',
+          customStartTime: d.customStartTime,
+          customEndTime: d.customEndTime,
+          specificDate: d.specificDate,
         };
       });
 
@@ -787,13 +792,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const updateStudyResource = useCallback(
+    async (updated: StudyResource) => {
+      await upsertStudyResource(updated);
+      setResources(await getAllStudyResources());
+      showToast(`已更新资料「${updated.title}」`);
+    },
+    [showToast]
+  );
+
   const removeStudyResource = useCallback(
     async (id: string) => {
+      const target = resources.find((r) => r.id === id);
+      if (
+        target &&
+        target.sourceType === 'wechat_local' &&
+        target.uriOrUrl.includes('study_vault')
+      ) {
+        try {
+          const f = new File(target.uriOrUrl);
+          if (f.exists) {
+            f.delete();
+          }
+        } catch {
+          // Non-fatal: still remove DB record
+        }
+      }
       await deleteStudyResourceById(id);
       setResources(await getAllStudyResources());
       showToast('已移除该资料条目');
     },
-    [showToast]
+    [resources, showToast]
   );
 
   return (
@@ -815,6 +844,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setActiveTab,
         cancelAIRequest,
         addStudyResource,
+        updateStudyResource,
         removeStudyResource,
         showToast,
         clearPendingReview: () => setPendingReview(null),

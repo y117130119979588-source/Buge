@@ -1,0 +1,78 @@
+name: Build Unsigned iOS IPA (For Sideloadly / AltStore)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    env:
+      EXPO_PUBLIC_GITHUB_REPO: ${{ github.repository }}
+      EXPO_PUBLIC_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Run unit tests & typecheck
+        run: |
+          npm test
+          npm run typecheck
+
+      - name: Generate native iOS project (Expo Prebuild)
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Build unsigned Release .app with Xcode
+        working-directory: ios
+        run: |
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned .ipa
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "buge-v1.0.${{ github.run_number }}-ios-unsigned.ipa" Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: buge-v1.0.${{ github.run_number }}-ios-ipa
+          path: buge-v1.0.${{ github.run_number }}-ios-unsigned.ipa
+
+      - name: Publish iOS IPA to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v1.0.${{ github.run_number }}
+          name: 不鸽 iOS v1.0.${{ github.run_number }} (未签名自签版)
+          body: |
+            iOS 未签名安装包（构建 #${{ github.run_number }}）。
+            使用方法：在 Windows/Mac 电脑安装免费工具 Sideloadly 或 AltStore，导入下方 `.ipa` 并用你的免费 Apple ID 自签安装到 iPhone（同 Wi-Fi 每 7 天自动续签，数据不丢失）。
+          files: buge-v1.0.${{ github.run_number }}-ios-unsigned.ipa

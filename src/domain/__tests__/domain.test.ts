@@ -7,6 +7,8 @@ import {
   getCurrentAcademicWeek,
   getCoursesForDate,
   isoWeekdayToAndroidCalendarDay,
+  resolveCourseTimeRange,
+  isCourseActiveInWeek,
   DEFAULT_BELL_SCHEDULE,
 } from '../timetableMath.ts';
 import {
@@ -16,6 +18,11 @@ import {
 } from '../taskDiff.ts';
 import { extractAndValidateAIEnvelope } from '../aiJsonParser.ts';
 import { computeLongScreenshotSlices } from '../imageSliceMath.ts';
+import {
+  classifyResourcePreview,
+  isCodeLikeFilename,
+  parseTagsInput,
+} from '../resourceClassifier.ts';
 import type { CourseItem, SemesterConfig, TaskItem } from '../types.ts';
 
 test('parseWeekExpression handles standard, odd/even, and composite Chinese university week rules', () => {
@@ -222,4 +229,146 @@ test('extractAndValidateAIEnvelope normalizes single-digit bell schedule times a
     assert.equal(env.actions[0].periods[0].endTime, '09:05');
     assert.equal(env.actions[0].periods[1].startTime, '09:15');
   }
+});
+
+test('classifyResourcePreview detects image, pdf, text, web, and external files', () => {
+  assert.equal(
+    classifyResourcePreview({
+      title: '高数板书.jpg',
+      sourceType: 'wechat_local',
+      uriOrUrl: 'file:///study_vault/1.jpg',
+      mimeType: 'image/jpeg',
+    }),
+    'image'
+  );
+  assert.equal(
+    classifyResourcePreview({
+      title: '历年真题.PDF',
+      sourceType: 'wechat_local',
+      uriOrUrl: 'file:///study_vault/exam.PDF',
+      mimeType: 'application/octet-stream',
+    }),
+    'pdf'
+  );
+  assert.equal(
+    classifyResourcePreview({
+      title: '复习提纲.md',
+      sourceType: 'wechat_local',
+      uriOrUrl: 'file:///study_vault/notes.md',
+      mimeType: 'application/octet-stream',
+    }),
+    'text'
+  );
+  assert.equal(
+    classifyResourcePreview({
+      title: 'Google Drive 文件夹',
+      sourceType: 'google_drive',
+      uriOrUrl: 'https://drive.google.com/drive/folders/abc',
+      mimeType: 'text/uri-list',
+    }),
+    'web'
+  );
+  assert.equal(
+    classifyResourcePreview({
+      title: '第三章课件.pptx',
+      sourceType: 'wechat_local',
+      uriOrUrl: 'file:///study_vault/ch3.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    }),
+    'external'
+  );
+
+  assert.equal(isCodeLikeFilename('lab1.py'), true);
+  assert.equal(isCodeLikeFilename('课堂笔记.txt'), false);
+  assert.deepEqual(parseTagsInput('考试真题， 复习重点,考试真题  PDF'), [
+    '考试真题',
+    '复习重点',
+    'PDF',
+  ]);
+});
+
+test('custom-time non-period events (e.g. 12:00-13:00 meeting) resolve exact time and sort properly with courses', () => {
+  const semester: SemesterConfig = {
+    id: 'sem1',
+    name: '2026秋',
+    firstMondayDate: '2026-09-07',
+    totalWeeks: 18,
+    preClassRemindMin: 20,
+    syncCoursesToCalendar: false,
+    syncTasksToCalendar: true,
+    bellSchedule: DEFAULT_BELL_SCHEDULE,
+  };
+
+  const morningCourse: CourseItem = {
+    id: 'c1',
+    semesterId: 'sem1',
+    name: '电路原理(2)',
+    teacher: '',
+    classroom: '北区2号楼110',
+    dayOfWeek: 2,
+    startPeriod: 3,
+    endPeriod: 4,
+    activeWeeks: [1, 2, 3, 4],
+    weekLabel: '1-4周',
+    colorTag: '#4F46E5',
+    notes: '',
+  };
+
+  const lunchMeeting: CourseItem = {
+    id: 'e1',
+    semesterId: 'sem1',
+    name: '课题组午间会议',
+    teacher: '',
+    classroom: '实验楼305',
+    dayOfWeek: 2,
+    startPeriod: 4,
+    endPeriod: 4,
+    activeWeeks: [1],
+    weekLabel: '仅 09-08',
+    colorTag: '#EA580C',
+    notes: '',
+    itemType: 'event',
+    customStartTime: '12:00',
+    customEndTime: '13:00',
+    specificDate: '2026-09-08',
+  };
+
+  const afternoonCourse: CourseItem = {
+    id: 'c2',
+    semesterId: 'sem1',
+    name: '概率统计A',
+    teacher: '',
+    classroom: '北区2号楼108',
+    dayOfWeek: 2,
+    startPeriod: 5,
+    endPeriod: 7,
+    activeWeeks: [1, 2, 3, 4],
+    weekLabel: '1-4周',
+    colorTag: '#059669',
+    notes: '',
+  };
+
+  const range = resolveCourseTimeRange(lunchMeeting, semester.bellSchedule);
+  assert.equal(range.isCustomTime, true);
+  assert.equal(range.startTime, '12:00');
+  assert.equal(range.endTime, '13:00');
+  assert.equal(range.startMin, 720);
+  assert.equal(range.endMin, 780);
+
+  // Active only in week 1, not week 2
+  assert.equal(isCourseActiveInWeek(lunchMeeting, 1, semester), true);
+  assert.equal(isCourseActiveInWeek(lunchMeeting, 2, semester), false);
+
+  // On 2026-09-08 (Week 1 Tuesday), sorted by real time: morning -> 12:00 meeting -> afternoon 5-7
+  const list = getCoursesForDate(
+    [afternoonCourse, lunchMeeting, morningCourse],
+    new Date(2026, 8, 8),
+    semester
+  );
+  assert.deepEqual(
+    list.map((i) => i.course.name),
+    ['电路原理(2)', '课题组午间会议', '概率统计A']
+  );
+  assert.equal(list[1].startTime, '12:00');
+  assert.equal(list[1].endTime, '13:00');
 });

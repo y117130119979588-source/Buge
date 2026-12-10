@@ -213,6 +213,89 @@ export function resolveCourseBellTime(
   };
 }
 
+export function normalizeHHMM(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = raw.trim().replace(/：/g, ':');
+  const m = /^(\d{1,2}):(\d{1,2})$/.exec(cleaned);
+  if (!m) return '';
+  const h = Math.min(23, Math.max(0, Number(m[1])));
+  const min = Math.min(59, Math.max(0, Number(m[2])));
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+export function timeToMinutes(hhmm: string): number {
+  const norm = normalizeHHMM(hhmm);
+  if (!norm) return 8 * 60;
+  const [h, m] = norm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+export function hasCustomTime(course: Pick<CourseItem, 'customStartTime' | 'customEndTime'>): boolean {
+  return Boolean(
+    normalizeHHMM(course.customStartTime) && normalizeHHMM(course.customEndTime)
+  );
+}
+
+export function resolveCourseTimeRange(
+  course: Pick<CourseItem, 'startPeriod' | 'endPeriod' | 'customStartTime' | 'customEndTime'>,
+  bellSchedule: BellPeriod[]
+): {
+  startTime: string;
+  endTime: string;
+  startMin: number;
+  endMin: number;
+  isCustomTime: boolean;
+} {
+  const cStart = normalizeHHMM(course.customStartTime);
+  const cEnd = normalizeHHMM(course.customEndTime);
+  if (cStart && cEnd) {
+    const startMin = timeToMinutes(cStart);
+    const rawEndMin = timeToMinutes(cEnd);
+    const endMin = rawEndMin > startMin ? rawEndMin : Math.min(23 * 60 + 59, startMin + 45);
+    return {
+      startTime: cStart,
+      endTime: cEnd,
+      startMin,
+      endMin,
+      isCustomTime: true,
+    };
+  }
+  const bell = resolveCourseBellTime(course.startPeriod, course.endPeriod, bellSchedule);
+  const startMin = timeToMinutes(bell.startTime);
+  const rawEndMin = timeToMinutes(bell.endTime);
+  return {
+    startTime: bell.startTime,
+    endTime: bell.endTime,
+    startMin,
+    endMin: rawEndMin > startMin ? rawEndMin : startMin + 45,
+    isCustomTime: false,
+  };
+}
+
+export function getDateForWeekAndDay(
+  firstMondayDate: string,
+  academicWeek: number,
+  isoDayOfWeek: number
+): string {
+  const base = parseLocalDateYMD(firstMondayDate);
+  const offsetDays = (Math.max(1, academicWeek) - 1) * 7 + (Math.min(7, Math.max(1, isoDayOfWeek)) - 1);
+  base.setDate(base.getDate() + offsetDays);
+  return formatLocalDateYMD(base);
+}
+
+export function isCourseActiveInWeek(
+  course: CourseItem,
+  viewingWeek: number,
+  semester: SemesterConfig
+): boolean {
+  if (course.specificDate && /^\d{4}-\d{2}-\d{2}$/.test(course.specificDate.trim())) {
+    const targetDate = parseLocalDateYMD(course.specificDate);
+    const eventWeek = getCurrentAcademicWeek(targetDate, semester.firstMondayDate);
+    return eventWeek === viewingWeek;
+  }
+  return course.activeWeeks.includes(viewingWeek);
+}
+
 export function getCoursesForDate(
   courses: CourseItem[],
   targetDate: Date,
@@ -221,17 +304,26 @@ export function getCoursesForDate(
 ): ResolvedTodayCourse[] {
   const week = getCurrentAcademicWeek(targetDate, semester.firstMondayDate);
   const isoDay = getIsoWeekday(targetDate);
+  const targetYmd = formatLocalDateYMD(targetDate);
 
   return courses
-    .filter((c) => c.dayOfWeek === isoDay)
+    .filter((c) => {
+      if (c.specificDate && /^\d{4}-\d{2}-\d{2}$/.test(c.specificDate.trim())) {
+        return c.specificDate.trim() === targetYmd;
+      }
+      return c.dayOfWeek === isoDay;
+    })
     .map((course) => {
-      const isActiveThisWeek =
-        week >= 1 &&
-        week <= semester.totalWeeks &&
-        course.activeWeeks.includes(week);
-      const { startTime, endTime } = resolveCourseBellTime(
-        course.startPeriod,
-        course.endPeriod,
+      const isSpecificMatch = Boolean(
+        course.specificDate && course.specificDate.trim() === targetYmd
+      );
+      const isActiveThisWeek = isSpecificMatch
+        ? true
+        : week >= 1 &&
+          week <= semester.totalWeeks &&
+          course.activeWeeks.includes(week);
+      const { startTime, endTime } = resolveCourseTimeRange(
+        course,
         semester.bellSchedule
       );
       return {
@@ -242,7 +334,7 @@ export function getCoursesForDate(
       };
     })
     .filter((item) => includeInactiveForDay || item.isActiveThisWeek)
-    .sort((a, b) => a.course.startPeriod - b.course.startPeriod);
+    .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
 }
 
 export interface UpcomingClassOccurrence {

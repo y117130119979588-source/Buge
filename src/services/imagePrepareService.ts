@@ -20,54 +20,65 @@ export interface PreparedImagesResult {
  *   into crisp overlapping vertical segments so vision LLMs read every line accurately.
  * - Normalizes wide photos to <= 1280px width to keep mobile upload fast and reliable.
  */
+export interface PrepareImageOptions {
+  /** 课表/网格类图片禁止横向切图，避免切断跨3节/4节的竖向色块或丢失表头星期列 */
+  disableSlicing?: boolean;
+  maxWidth?: number;
+}
+
 export async function prepareImagesForAI(
-  assets: PickedImageAssetLike[]
+  assets: PickedImageAssetLike[],
+  options?: PrepareImageOptions
 ): Promise<PreparedImagesResult> {
   const imagesBase64: string[] = [];
   let hadLongScreenshot = false;
   const previewUri = assets[0]?.uri ?? '';
+  const disableSlicing = Boolean(options?.disableSlicing);
+  const maxWidth = options?.maxWidth ?? (disableSlicing ? 1280 : 1080);
 
   for (const asset of assets.slice(0, 5)) {
     const w = asset.width ?? 0;
     const h = asset.height ?? 0;
 
     if (w > 0 && h > 0) {
-      const plan = computeLongScreenshotSlices(w, h, {
-        maxWidth: 960,
-        longRatioThreshold: 2.6,
-        maxSlices: 4,
-      });
+      if (!disableSlicing) {
+        const plan = computeLongScreenshotSlices(w, h, {
+          maxWidth: 960,
+          longRatioThreshold: 2.6,
+          maxSlices: 4,
+        });
 
-      if (plan.isLongScreenshot) {
-        hadLongScreenshot = true;
-        for (const rect of plan.slices) {
-          const out = await manipulateAsync(
-            asset.uri,
-            [
-              { crop: rect },
-              ...(w > plan.targetResizeWidth
-                ? [{ resize: { width: plan.targetResizeWidth } }]
-                : []),
-            ],
-            {
-              compress: 0.62,
-              format: SaveFormat.JPEG,
-              base64: true,
+        if (plan.isLongScreenshot) {
+          hadLongScreenshot = true;
+          for (const rect of plan.slices) {
+            const out = await manipulateAsync(
+              asset.uri,
+              [
+                { crop: rect },
+                ...(w > plan.targetResizeWidth
+                  ? [{ resize: { width: plan.targetResizeWidth } }]
+                  : []),
+              ],
+              {
+                compress: 0.62,
+                format: SaveFormat.JPEG,
+                base64: true,
+              }
+            );
+            if (out.base64) {
+              imagesBase64.push(out.base64);
             }
-          );
-          if (out.base64) {
-            imagesBase64.push(out.base64);
           }
+          continue;
         }
-        continue;
       }
 
-      if (w > 1080 || !asset.base64) {
+      if (w > maxWidth || !asset.base64) {
         const out = await manipulateAsync(
           asset.uri,
-          w > 1080 ? [{ resize: { width: 1080 } }] : [],
+          w > maxWidth ? [{ resize: { width: maxWidth } }] : [],
           {
-            compress: 0.65,
+            compress: disableSlicing ? 0.78 : 0.65,
             format: SaveFormat.JPEG,
             base64: true,
           }

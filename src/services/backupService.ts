@@ -39,8 +39,19 @@ export async function pickAndRestoreBackupFile(): Promise<{
 
   const asset = result.assets[0];
   const pickedFile = new File(asset.uri);
+  if (typeof pickedFile.size === 'number' && pickedFile.size > 10 * 1024 * 1024) {
+    throw new Error('备份文件超过 10MB 上限，已拒绝导入以确保安全');
+  }
   const rawJson = await pickedFile.text();
   const payload = JSON.parse(rawJson) as FullBackupPayload;
+
+  // Sanitize any untrusted URI schemes in imported study resources
+  if (Array.isArray(payload.resources)) {
+    payload.resources = payload.resources.filter((r) => {
+      const u = String(r?.uriOrUrl ?? '').trim();
+      return !/^(javascript|vbscript|data):/i.test(u);
+    });
+  }
 
   await restoreFromBackupPayload(payload);
   return {

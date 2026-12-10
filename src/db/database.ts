@@ -15,7 +15,7 @@ import {
 
 const DB_NAME = 'campus_ddl_assistant.db';
 const JSON_FALLBACK_FILENAME = 'campus_ddl_local_store_v1.json';
-const TARGET_SCHEMA_VERSION = 2;
+const TARGET_SCHEMA_VERSION = 3;
 
 export interface FullBackupPayload {
   schemaVersion: number;
@@ -255,8 +255,31 @@ async function migrateDb(db: SQLite.SQLiteDatabase): Promise<void> {
 
       CREATE INDEX IF NOT EXISTS idx_resources_subject ON study_resources(subject);
 
-      PRAGMA user_version = ${TARGET_SCHEMA_VERSION};
+      PRAGMA user_version = 2;
     `);
+  }
+
+  if (currentVersion < 3) {
+    const safeAlter = async (sql: string) => {
+      try {
+        await db.execAsync(sql);
+      } catch {
+        // Column may already exist
+      }
+    };
+    await safeAlter(
+      "ALTER TABLE courses ADD COLUMN item_type TEXT NOT NULL DEFAULT 'course';"
+    );
+    await safeAlter(
+      "ALTER TABLE courses ADD COLUMN custom_start_time TEXT NOT NULL DEFAULT '';"
+    );
+    await safeAlter(
+      "ALTER TABLE courses ADD COLUMN custom_end_time TEXT NOT NULL DEFAULT '';"
+    );
+    await safeAlter(
+      "ALTER TABLE courses ADD COLUMN specific_date TEXT NOT NULL DEFAULT '';"
+    );
+    await db.execAsync(`PRAGMA user_version = ${TARGET_SCHEMA_VERSION};`);
   }
 }
 
@@ -576,6 +599,11 @@ export async function getCoursesBySemester(
     weekLabel: String(r.week_label ?? '1-16周'),
     colorTag: String(r.color_tag ?? '#4F46E5'),
     notes: String(r.notes ?? ''),
+    itemType:
+      String(r.item_type ?? 'course') === 'event' ? 'event' : 'course',
+    customStartTime: String(r.custom_start_time ?? '') || undefined,
+    customEndTime: String(r.custom_end_time ?? '') || undefined,
+    specificDate: String(r.specific_date ?? '') || undefined,
   }));
 }
 
@@ -594,8 +622,9 @@ export async function upsertCourse(course: CourseItem): Promise<void> {
   await db.runAsync(
     `INSERT OR REPLACE INTO courses (
       id, semester_id, name, teacher, classroom, day_of_week,
-      start_period, end_period, active_weeks_json, week_label, color_tag, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      start_period, end_period, active_weeks_json, week_label, color_tag, notes,
+      item_type, custom_start_time, custom_end_time, specific_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       course.id,
       course.semesterId,
@@ -609,6 +638,10 @@ export async function upsertCourse(course: CourseItem): Promise<void> {
       course.weekLabel,
       course.colorTag,
       course.notes,
+      course.itemType ?? 'course',
+      course.customStartTime ?? '',
+      course.customEndTime ?? '',
+      course.specificDate ?? '',
     ]
   );
 }
@@ -639,8 +672,9 @@ export async function replaceAllCoursesForSemester(
       await db.runAsync(
         `INSERT INTO courses (
           id, semester_id, name, teacher, classroom, day_of_week,
-          start_period, end_period, active_weeks_json, week_label, color_tag, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          start_period, end_period, active_weeks_json, week_label, color_tag, notes,
+          item_type, custom_start_time, custom_end_time, specific_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           c.id,
           semesterId,
@@ -654,6 +688,10 @@ export async function replaceAllCoursesForSemester(
           c.weekLabel,
           c.colorTag,
           c.notes,
+          c.itemType ?? 'course',
+          c.customStartTime ?? '',
+          c.customEndTime ?? '',
+          c.specificDate ?? '',
         ]
       );
     }
@@ -825,6 +863,7 @@ export async function exportFullBackupPayload(): Promise<FullBackupPayload> {
   const courses = await getCoursesBySemester(semester.id);
   const tasks = await getAllTasks();
   const alarms = await getRecentAlarms(100);
+  const resources = await getAllStudyResources();
   const revRows = await db.getAllAsync<Record<string, unknown>>(
     'SELECT * FROM task_revisions ORDER BY created_at ASC;'
   );
@@ -861,6 +900,7 @@ export async function exportFullBackupPayload(): Promise<FullBackupPayload> {
     tasks,
     revisions,
     alarms,
+    resources,
   };
 }
 
@@ -887,6 +927,7 @@ export async function restoreFromBackupPayload(
       tasks: cleanedTasks,
       revisions: Array.isArray(payload.revisions) ? payload.revisions : [],
       alarms: Array.isArray(payload.alarms) ? payload.alarms : [],
+      resources: Array.isArray(payload.resources) ? payload.resources : [],
     });
     return;
   }
@@ -928,6 +969,12 @@ export async function restoreFromBackupPayload(
   if (Array.isArray(payload.alarms)) {
     for (const a of payload.alarms) {
       await insertAlarmRecord(a);
+    }
+  }
+  if (Array.isArray(payload.resources)) {
+    await db.execAsync('DELETE FROM study_resources;');
+    for (const r of payload.resources) {
+      await upsertStudyResource(r);
     }
   }
 }

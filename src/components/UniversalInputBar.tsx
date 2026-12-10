@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -19,12 +19,15 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import { transcribeVoiceAudio, type ParseIntentHint } from '../services/aiService.ts';
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
 export function UniversalInputBar() {
+  const { theme: THEME } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     aiConfig,
     aiLoading,
@@ -104,7 +107,9 @@ export function UniversalInputBar() {
         });
 
     if (!res.canceled && res.assets && res.assets.length > 0) {
-      const prepared = await prepareImagesForAI(res.assets);
+      const prepared = await prepareImagesForAI(res.assets, {
+        disableSlicing: intentHint === 'timetable',
+      });
       setPickedImageUri(prepared.previewUri);
       setPickedImagesBase64(prepared.imagesBase64);
       setSliceNote(
@@ -620,7 +625,8 @@ export function UniversalInputBar() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   barWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -879,3 +885,4 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 });
+}

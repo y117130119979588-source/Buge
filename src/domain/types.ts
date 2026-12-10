@@ -69,6 +69,8 @@ export interface SemesterConfig {
   bellSchedule: BellPeriod[];
 }
 
+export type ScheduleItemType = 'course' | 'event';
+
 export interface CourseItem {
   id: string;
   semesterId: string;
@@ -82,6 +84,14 @@ export interface CourseItem {
   weekLabel: string;
   colorTag: string;
   notes: string;
+  /** 'course' = 常规按节次课程; 'event' = 会议/活动/自定义时段日程 */
+  itemType?: ScheduleItemType;
+  /** 自定义精确开始时间 "HH:mm"（如 "12:00"），设置后脱离课序号限制 */
+  customStartTime?: string;
+  /** 自定义精确结束时间 "HH:mm"（如 "13:00"） */
+  customEndTime?: string;
+  /** 一次性指定日期 "YYYY-MM-DD"（若设置，仅在该天显示，不按周重复） */
+  specificDate?: string;
 }
 
 export interface ResolvedTodayCourse {
@@ -116,6 +126,10 @@ export interface CourseDraft {
   weekExpr?: string;
   activeWeeks?: number[];
   notes?: string;
+  itemType?: ScheduleItemType;
+  customStartTime?: string;
+  customEndTime?: string;
+  specificDate?: string;
 }
 
 export type AIAction =

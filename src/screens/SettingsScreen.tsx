@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  ImageBackground,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +14,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import {
   AI_PROVIDER_PRESETS,
@@ -36,8 +39,38 @@ import {
   saveGithubRepo,
   type GithubUpdateCheckResult,
 } from '../services/updateCheckService.ts';
+import {
+  DEFAULT_AUTO_DETECT_PREFS,
+  loadAutoDetectPrefs,
+  requestScreenshotDetectPermission,
+  saveAutoDetectPrefs,
+  type AutoDetectPrefs,
+} from '../services/autoDetectService.ts';
+import {
+  generateWallpaperWithNanoBanana,
+  pickCustomWallpaperFromGallery,
+  resolveGeminiApiKey,
+} from '../services/themeWallpaperService.ts';
+
+const WALLPAPER_PROMPT_CHIPS = [
+  '日系动漫天台黄昏晚霞',
+  '宫崎骏夏日蓝天云海',
+  '赛博朋克雨夜霓虹街道',
+  '极简温暖咖啡馆书桌',
+];
 
 export function SettingsScreen() {
+  const {
+    theme: THEME,
+    themeId,
+    themes,
+    setThemeId,
+    tapEffectEnabled,
+    setTapEffectEnabled,
+    customHeroUri,
+    setCustomHeroUri,
+  } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     aiConfig,
     semester,
@@ -58,6 +91,12 @@ export function SettingsScreen() {
   const [updateInfo, setUpdateInfo] = useState<GithubUpdateCheckResult | null>(
     null
   );
+  const [autoDetectPrefs, setAutoDetectPrefs] = useState<AutoDetectPrefs>(
+    DEFAULT_AUTO_DETECT_PREFS
+  );
+  const [showNanoPanel, setShowNanoPanel] = useState(false);
+  const [nanoPrompt, setNanoPrompt] = useState('日系动漫天台黄昏晚霞');
+  const [generatingWallpaper, setGeneratingWallpaper] = useState(false);
 
   useEffect(() => {
     setDraftAi(aiConfig);
@@ -65,6 +104,7 @@ export function SettingsScreen() {
 
   useEffect(() => {
     loadSavedGithubRepo().then(setGithubRepo).catch(() => {});
+    loadAutoDetectPrefs().then(setAutoDetectPrefs).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -76,6 +116,47 @@ export function SettingsScreen() {
   const currentWeek = semester
     ? Math.max(1, getCurrentAcademicWeek(new Date(), semester.firstMondayDate))
     : 1;
+
+  const handlePickCustomWallpaper = async () => {
+    try {
+      const uri = await pickCustomWallpaperFromGallery();
+      if (uri) {
+        setCustomHeroUri(uri);
+        showToast('🖼️ 已应用自定义相册横幅壁纸！');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '选择图片失败');
+    }
+  };
+
+  const handleGenerateNanoWallpaper = async () => {
+    const prompt = nanoPrompt.trim();
+    if (!prompt) {
+      showToast('请输入你想要的壁纸风格描述');
+      return;
+    }
+    const geminiKey = resolveGeminiApiKey(draftAi);
+    if (!geminiKey) {
+      showToast('请先在下方选中「Google AI Studio · Gemini」并填写 API Key');
+      return;
+    }
+    setGeneratingWallpaper(true);
+    try {
+      const uri = await generateWallpaperWithNanoBanana(prompt, geminiKey);
+      setCustomHeroUri(uri);
+      setShowNanoPanel(false);
+      showToast('🍌 Nano Banana 已为你生成并应用全新主题横幅！');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '生图失败';
+      showToast(
+        msg === 'MISSING_GEMINI_KEY'
+          ? '请先在下方填写 Google AI Studio · Gemini API Key'
+          : `生图失败：${msg}`
+      );
+    } finally {
+      setGeneratingWallpaper(false);
+    }
+  };
 
   const selectPreset = (preset: ProviderPresetMeta) => {
     setDraftAi((prev) => {
@@ -206,6 +287,410 @@ export function SettingsScreen() {
       showsVerticalScrollIndicator={false}
     >
       <Text style={styles.pageTitle}>设置与智能引擎</Text>
+
+      {/* 0. Visual Theme Style Switcher */}
+      <View style={styles.card}>
+        <View style={styles.cardHeaderRow}>
+          <Ionicons name="color-palette" size={18} color={THEME.primary} />
+          <Text style={styles.cardTitle}>界面视觉风格（点击即刻切换）</Text>
+        </View>
+        <Text style={styles.cardHint}>
+          内置 4 套 AI 原创主题横幅与配色方案，也可在首页右上角一键快速切换。
+        </Text>
+        <View style={styles.themeGrid}>
+          {themes.map((t) => {
+            const active = t.id === themeId;
+            return (
+              <Pressable
+                key={t.id}
+                style={[
+                  styles.themeTile,
+                  active && { borderColor: THEME.primary, borderWidth: 2 },
+                ]}
+                onPress={() => {
+                  setThemeId(t.id);
+                  showToast(`🎨 已切换为「${t.name}」风格`);
+                }}
+              >
+                <ImageBackground
+                  source={t.heroImage}
+                  style={[
+                    styles.themeBannerThumb,
+                    { backgroundColor: t.heroFallbackBg },
+                  ]}
+                  imageStyle={{ borderTopLeftRadius: 11, borderTopRightRadius: 11 }}
+                  resizeMode="cover"
+                >
+                  {active ? (
+                    <View style={styles.themeActiveBadge}>
+                      <Ionicons name="checkmark-circle" size={13} color="#FFFFFF" />
+                      <Text style={styles.themeActiveBadgeText}>使用中</Text>
+                    </View>
+                  ) : null}
+                </ImageBackground>
+                <View style={styles.themeMetaBox}>
+                  <View style={styles.themeNameRow}>
+                    <View
+                      style={[
+                        styles.themeColorDot,
+                        { backgroundColor: t.primary },
+                      ]}
+                    />
+                    <Text style={styles.themeName} numberOfLines={1}>
+                      {t.name}
+                    </Text>
+                  </View>
+                  <Text style={styles.themeTagline} numberOfLines={1}>
+                    {t.tagline}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Custom Gallery Banner & Nano Banana Live Generator */}
+        <View style={styles.customBannerActionRow}>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={handlePickCustomWallpaper}
+          >
+            <Ionicons name="image-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>相册自选横幅</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={() => setShowNanoPanel((v) => !v)}
+          >
+            <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>Nano Banana 生图</Text>
+          </Pressable>
+        </View>
+
+        {customHeroUri ? (
+          <View style={styles.customActiveBannerRow}>
+            <ImageBackground
+              source={{ uri: customHeroUri }}
+              style={styles.customMiniPreview}
+              imageStyle={{ borderRadius: 8 }}
+              resizeMode="cover"
+            />
+            <Text style={styles.customActiveLabel} numberOfLines={1}>
+              当前正在使用自定义横幅壁纸
+            </Text>
+            <Pressable
+              onPress={() => {
+                setCustomHeroUri(null);
+                showToast('已恢复主题默认横幅');
+              }}
+              style={styles.restoreBannerBtn}
+            >
+              <Text style={styles.restoreBannerText}>恢复默认</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {showNanoPanel ? (
+          <View style={styles.nanoBox}>
+            <Text style={styles.nanoBoxTitle}>
+              🍌 输入画面描述，调用 Nano Banana 现场生成专属横幅
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={nanoPrompt}
+              onChangeText={setNanoPrompt}
+              placeholder="例如：海边日落蓝调时刻、梦幻樱花图书馆..."
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {WALLPAPER_PROMPT_CHIPS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  style={styles.nanoChip}
+                  onPress={() => setNanoPrompt(chip)}
+                >
+                  <Text style={styles.nanoChipText}>{chip}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable
+              style={[
+                styles.nanoGenerateBtn,
+                generatingWallpaper && { opacity: 0.7 },
+              ]}
+              disabled={generatingWallpaper}
+              onPress={() => void handleGenerateNanoWallpaper()}
+            >
+              {generatingWallpaper ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="color-wand" size={15} color="#FFFFFF" />
+              )}
+              <Text style={styles.nanoGenerateBtnText}>
+                {generatingWallpaper
+                  ? 'Nano Banana 正在绘制中（约 8~15 秒）...'
+                  : '立即生成并应用横幅'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.switchRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.switchLabel}>✨ 屏幕点击粒子特效</Text>
+            <Text style={styles.switchSub}>
+              点击任意位置绽放主题专属光环与花瓣/星尘/绿叶粒子
+            </Text>
+          </View>
+          <Switch
+            value={tapEffectEnabled}
+            onValueChange={(v) => {
+              setTapEffectEnabled(v);
+              showToast(v ? '✨ 已开启主题点击特效' : '已关闭点击特效');
+            }}
+            trackColor={{ false: THEME.border, true: THEME.primary }}
+          />
+        </View>
+      </View>
+
+      {/* 0.5 Smart Clipboard & Screenshot Auto-Detection */}
+      <View style={styles.card}>
+        <View style={styles.cardHeaderRow}>
+          <Ionicons name="scan-outline" size={18} color={THEME.primary} />
+          <Text style={styles.cardTitle}>剪贴板与截图自动感应</Text>
+        </View>
+        <Text style={styles.cardHint}>
+          在微信/QQ 复制通知或截屏后，切回「不鸽」顶部自动弹出悬浮条，点一下即可自动识别添加。
+        </Text>
+
+        {/* Custom Gallery Banner & Nano Banana Live Generator */}
+        <View style={styles.customBannerActionRow}>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={handlePickCustomWallpaper}
+          >
+            <Ionicons name="image-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>相册自选横幅</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={() => setShowNanoPanel((v) => !v)}
+          >
+            <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>Nano Banana 生图</Text>
+          </Pressable>
+        </View>
+
+        {customHeroUri ? (
+          <View style={styles.customActiveBannerRow}>
+            <ImageBackground
+              source={{ uri: customHeroUri }}
+              style={styles.customMiniPreview}
+              imageStyle={{ borderRadius: 8 }}
+              resizeMode="cover"
+            />
+            <Text style={styles.customActiveLabel} numberOfLines={1}>
+              当前正在使用自定义横幅壁纸
+            </Text>
+            <Pressable
+              onPress={() => {
+                setCustomHeroUri(null);
+                showToast('已恢复主题默认横幅');
+              }}
+              style={styles.restoreBannerBtn}
+            >
+              <Text style={styles.restoreBannerText}>恢复默认</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {showNanoPanel ? (
+          <View style={styles.nanoBox}>
+            <Text style={styles.nanoBoxTitle}>
+              🍌 输入画面描述，调用 Nano Banana 现场生成专属横幅
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={nanoPrompt}
+              onChangeText={setNanoPrompt}
+              placeholder="例如：海边日落蓝调时刻、梦幻樱花图书馆..."
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {WALLPAPER_PROMPT_CHIPS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  style={styles.nanoChip}
+                  onPress={() => setNanoPrompt(chip)}
+                >
+                  <Text style={styles.nanoChipText}>{chip}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable
+              style={[
+                styles.nanoGenerateBtn,
+                generatingWallpaper && { opacity: 0.7 },
+              ]}
+              disabled={generatingWallpaper}
+              onPress={() => void handleGenerateNanoWallpaper()}
+            >
+              {generatingWallpaper ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="color-wand" size={15} color="#FFFFFF" />
+              )}
+              <Text style={styles.nanoGenerateBtnText}>
+                {generatingWallpaper
+                  ? 'Nano Banana 正在绘制中（约 8~15 秒）...'
+                  : '立即生成并应用横幅'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.switchRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.switchLabel}>📋 自动感应复制的通知文字</Text>
+            <Text style={styles.switchSub}>
+              切回 App 时自动检测新复制的作业/考试/会议通知
+            </Text>
+          </View>
+          <Switch
+            value={autoDetectPrefs.clipboardDetectEnabled}
+            onValueChange={(v) => {
+              const next = { ...autoDetectPrefs, clipboardDetectEnabled: v };
+              setAutoDetectPrefs(next);
+              void saveAutoDetectPrefs(next);
+            }}
+            trackColor={{ false: THEME.border, true: THEME.primary }}
+          />
+        </View>
+
+        {/* Custom Gallery Banner & Nano Banana Live Generator */}
+        <View style={styles.customBannerActionRow}>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={handlePickCustomWallpaper}
+          >
+            <Ionicons name="image-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>相册自选横幅</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.secondaryActionBtn, { flex: 1 }]}
+            onPress={() => setShowNanoPanel((v) => !v)}
+          >
+            <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
+            <Text style={styles.secondaryActionText}>Nano Banana 生图</Text>
+          </Pressable>
+        </View>
+
+        {customHeroUri ? (
+          <View style={styles.customActiveBannerRow}>
+            <ImageBackground
+              source={{ uri: customHeroUri }}
+              style={styles.customMiniPreview}
+              imageStyle={{ borderRadius: 8 }}
+              resizeMode="cover"
+            />
+            <Text style={styles.customActiveLabel} numberOfLines={1}>
+              当前正在使用自定义横幅壁纸
+            </Text>
+            <Pressable
+              onPress={() => {
+                setCustomHeroUri(null);
+                showToast('已恢复主题默认横幅');
+              }}
+              style={styles.restoreBannerBtn}
+            >
+              <Text style={styles.restoreBannerText}>恢复默认</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {showNanoPanel ? (
+          <View style={styles.nanoBox}>
+            <Text style={styles.nanoBoxTitle}>
+              🍌 输入画面描述，调用 Nano Banana 现场生成专属横幅
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={nanoPrompt}
+              onChangeText={setNanoPrompt}
+              placeholder="例如：海边日落蓝调时刻、梦幻樱花图书馆..."
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {WALLPAPER_PROMPT_CHIPS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  style={styles.nanoChip}
+                  onPress={() => setNanoPrompt(chip)}
+                >
+                  <Text style={styles.nanoChipText}>{chip}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable
+              style={[
+                styles.nanoGenerateBtn,
+                generatingWallpaper && { opacity: 0.7 },
+              ]}
+              disabled={generatingWallpaper}
+              onPress={() => void handleGenerateNanoWallpaper()}
+            >
+              {generatingWallpaper ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="color-wand" size={15} color="#FFFFFF" />
+              )}
+              <Text style={styles.nanoGenerateBtnText}>
+                {generatingWallpaper
+                  ? 'Nano Banana 正在绘制中（约 8~15 秒）...'
+                  : '立即生成并应用横幅'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.switchRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.switchLabel}>📸 自动感应刚截的新图</Text>
+            <Text style={styles.switchSub}>
+              开启并授权相册后，截完图切回 App 立即弹出缩略图一键识别
+            </Text>
+          </View>
+          <Switch
+            value={autoDetectPrefs.screenshotDetectEnabled}
+            onValueChange={async (v) => {
+              if (v) {
+                const granted = await requestScreenshotDetectPermission();
+                if (!granted) {
+                  showToast('未获得相册权限，无法自动检测最新截图（仍可使用系统分享直达）');
+                  return;
+                }
+                showToast('📸 已开启截图自动感应！截完图切回本 App 试试');
+              }
+              const next = { ...autoDetectPrefs, screenshotDetectEnabled: v };
+              setAutoDetectPrefs(next);
+              void saveAutoDetectPrefs(next);
+            }}
+            trackColor={{ false: THEME.border, true: THEME.primary }}
+          />
+        </View>
+      </View>
 
       {/* 1. Multimodal AI Configuration */}
       <View style={styles.card}>
@@ -488,7 +973,11 @@ export function SettingsScreen() {
               size={18}
               color={THEME.success}
             />
-            <Text style={styles.cardTitle}>国产安卓防杀后台“双保险”提醒</Text>
+            <Text style={styles.cardTitle}>
+              {Platform.OS === 'android'
+                ? '国产安卓防杀后台“双保险”提醒'
+                : 'iPhone 系统日历“双保险”提醒'}
+            </Text>
           </View>
 
           <View style={styles.settingRow}>
@@ -509,24 +998,28 @@ export function SettingsScreen() {
             />
           </View>
 
-          <Pressable
-            style={styles.batteryBtn}
-            onPress={openBatteryWhitelistSettings}
-          >
-            <Ionicons
-              name="battery-charging-outline"
-              size={17}
-              color={THEME.primary}
-            />
-            <Text style={styles.batteryBtnText}>
-              一键打开系统电池优化设置（设为“无限制 / 允许自启动”）
-            </Text>
-          </Pressable>
-          <Text style={styles.romGuideText}>
-            • 小米澎湃/MIUI：长按桌面图标 → 应用信息 → 省电策略选「无限制」并开启自启动{'\n'}
-            • OPPO / vivo / 荣耀：应用管理 → 耗电管理 → 允许完全后台行为{'\n'}
-            • 一句话定的闹钟直接写入手机自带「时钟」，即使彻底划掉后台也 100% 准时响铃
-          </Text>
+          {Platform.OS === 'android' ? (
+            <>
+              <Pressable
+                style={styles.batteryBtn}
+                onPress={openBatteryWhitelistSettings}
+              >
+                <Ionicons
+                  name="battery-charging-outline"
+                  size={17}
+                  color={THEME.primary}
+                />
+                <Text style={styles.batteryBtnText}>
+                  一键打开系统电池优化设置（设为“无限制 / 允许自启动”）
+                </Text>
+              </Pressable>
+              <Text style={styles.romGuideText}>
+                • 小米澎湃/MIUI：长按桌面图标 → 应用信息 → 省电策略选「无限制」并开启自启动{'\n'}
+                • OPPO / vivo / 荣耀：应用管理 → 耗电管理 → 允许完全后台行为{'\n'}
+                • 一句话定的闹钟直接写入手机自带「时钟」，即使彻底划掉后台也 100% 准时响铃
+              </Text>
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -569,12 +1062,13 @@ export function SettingsScreen() {
         </View>
       </View>
 
-      {/* 6. GitHub Releases Auto-Update Center */}
-      <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
-          <Ionicons name="logo-github" size={18} color={THEME.textPrimary} />
-          <Text style={styles.cardTitle}>GitHub 新版 APK 检查与同步</Text>
-        </View>
+      {/* 6. GitHub Releases Auto-Update Center (Android APK) */}
+      {Platform.OS === 'android' ? (
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Ionicons name="logo-github" size={18} color={THEME.textPrimary} />
+            <Text style={styles.cardTitle}>GitHub 新版 APK 检查与同步</Text>
+          </View>
         <Text style={styles.cardHint}>
           当前版本：v1.0.{CURRENT_BUILD_NUMBER || 'dev'}。电脑改完代码 push 到 GitHub
           后会自动打包新 APK 到 Releases，在这里点一下即可下载覆盖安装（本地课表与 DDL 全保留）。
@@ -627,12 +1121,14 @@ export function SettingsScreen() {
             ) : null}
           </View>
         ) : null}
-      </View>
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.bg,
@@ -936,4 +1432,165 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
+  themeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 4,
+  },
+  themeTile: {
+    width: '48%',
+    borderRadius: 13,
+    backgroundColor: THEME.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    overflow: 'hidden',
+  },
+  themeBannerThumb: {
+    height: 58,
+    width: '100%',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    padding: 6,
+  },
+  themeActiveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 99,
+  },
+  themeActiveBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  themeMetaBox: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  themeNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  themeColorDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  themeName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  themeTagline: {
+    fontSize: 11,
+    color: THEME.textSecondary,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingTop: 8,
+    marginTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: THEME.border,
+  },
+  switchLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  switchSub: {
+    fontSize: 11,
+    color: THEME.textSecondary,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  customBannerActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  customActiveBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 10,
+    padding: 7,
+  },
+  customMiniPreview: {
+    width: 44,
+    height: 26,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  customActiveLabel: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    color: THEME.textSecondary,
+  },
+  restoreBannerBtn: {
+    backgroundColor: THEME.surface,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  restoreBannerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  nanoBox: {
+    marginTop: 6,
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 13,
+    padding: 11,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  nanoBoxTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  nanoChip: {
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  nanoChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: THEME.textSecondary,
+  },
+  nanoGenerateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: THEME.primary,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  nanoGenerateBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
 });
+}

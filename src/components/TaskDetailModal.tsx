@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import type { TaskItem, TaskRevision } from '../domain/types.ts';
 import { getRevisionsForTask } from '../db/database.ts';
 import { formatReadableDateTime } from '../domain/taskDiff.ts';
@@ -22,6 +23,8 @@ export function TaskDetailModal({
   task: TaskItem | null;
   onClose: () => void;
 }) {
+  const { theme: THEME } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     applyManualTaskEdit,
     rollbackTaskToRevision,
@@ -241,7 +244,8 @@ export function TaskDetailModal({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
@@ -420,3 +424,4 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 });
+}

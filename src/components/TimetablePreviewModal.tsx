@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { CourseDraft } from '../domain/types.ts';
 import { parseWeekExpression } from '../domain/timetableMath.ts';
@@ -17,6 +18,8 @@ import { parseWeekExpression } from '../domain/timetableMath.ts';
 const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
 export function TimetablePreviewModal() {
+  const { theme: THEME } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     pendingTimetableDrafts,
     clearPendingTimetableDrafts,
@@ -253,7 +256,8 @@ export function TimetablePreviewModal() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.48)',
@@ -413,3 +417,4 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 });
+}

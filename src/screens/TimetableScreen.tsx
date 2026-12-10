@@ -10,22 +10,42 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { CourseItem } from '../domain/types.ts';
 import {
   formatActiveWeeks,
   getCurrentAcademicWeek,
+  getDateForWeekAndDay,
   getIsoWeekday,
+  hasCustomTime,
+  isCourseActiveInWeek,
+  normalizeHHMM,
   parseWeekExpression,
   pickCourseColor,
+  resolveCourseTimeRange,
 } from '../domain/timetableMath.ts';
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
 const DAY_HEADERS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const ROW_HEIGHT = 54;
+const TIMELINE_START_HOUR = 7;
+const TIMELINE_END_HOUR = 23;
+const TIMELINE_HOUR_HEIGHT = 54;
+const TIMELINE_HOURS = Array.from(
+  { length: TIMELINE_END_HOUR - TIMELINE_START_HOUR + 1 },
+  (_, i) => TIMELINE_START_HOUR + i
+);
+const QUICK_TIME_PRESETS: Array<{ label: string; start: string; end: string }> = [
+  { label: '午间 12:00-13:00', start: '12:00', end: '13:00' },
+  { label: '傍晚 17:10-18:00', start: '17:10', end: '18:00' },
+  { label: '晚间 20:30-22:00', start: '20:30', end: '22:00' },
+];
 
 export function TimetableScreen() {
+  const { theme: THEME } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
   const {
     courses,
     semester,
@@ -43,7 +63,12 @@ export function TimetableScreen() {
   }, [semester]);
 
   const [viewingWeek, setViewingWeek] = useState(actualCurrentWeek);
+  const [viewMode, setViewMode] = useState<'period' | 'timeline'>('period');
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
+  const [editTimeMode, setEditTimeMode] = useState<'period' | 'custom'>('period');
+  const [customStartInput, setCustomStartInput] = useState('12:00');
+  const [customEndInput, setCustomEndInput] = useState('13:00');
+  const [isOneOffEvent, setIsOneOffEvent] = useState(false);
   const [weekExprInput, setWeekExprInput] = useState('1-16周');
 
   useEffect(() => {
@@ -77,12 +102,11 @@ export function TimetableScreen() {
 
     if (!res.canceled && res.assets && res.assets.length > 0) {
       try {
-        const prepared = await prepareImagesForAI(res.assets);
-        if (prepared.hadLongScreenshot) {
-          showToast(
-            `✂️ 检测到长课表截图，已自动切分为 ${prepared.imagesBase64.length} 段高清图识别中...`
-          );
-        }
+        // Never horizontally slice timetable screenshots so 3-period blocks and column headers stay intact
+        const prepared = await prepareImagesForAI(res.assets, {
+          disableSlicing: true,
+          maxWidth: 1280,
+        });
         await submitToAI({
           imageUri: prepared.previewUri,
           imagesBase64: prepared.imagesBase64,
@@ -101,10 +125,19 @@ export function TimetableScreen() {
     }
   };
 
-  const openNewCourseEditor = (dayOfWeek = 1, startPeriod = 1) => {
+  const openNewCourseEditor = (
+    dayOfWeek = todayIsoDay,
+    startPeriod = 1,
+    customPreset?: { start: string; end: string; oneOff?: boolean }
+  ) => {
     if (!semester) return;
+    const isCustom = Boolean(customPreset);
+    const specificDate =
+      isCustom && customPreset?.oneOff
+        ? getDateForWeekAndDay(semester.firstMondayDate, viewingWeek, dayOfWeek)
+        : undefined;
     const blank: CourseItem = {
-      id: `course_${Date.now()}`,
+      id: `${isCustom ? 'event' : 'course'}_${Date.now()}`,
       semesterId: semester.id,
       name: '',
       teacher: '',
@@ -112,34 +145,78 @@ export function TimetableScreen() {
       dayOfWeek,
       startPeriod,
       endPeriod: Math.min(12, startPeriod + 1),
-      activeWeeks: Array.from({ length: 16 }, (_, i) => i + 1),
-      weekLabel: '1-16周',
-      colorTag: '#4F46E5',
+      activeWeeks: isCustom
+        ? [viewingWeek]
+        : Array.from({ length: 16 }, (_, i) => i + 1),
+      weekLabel: isCustom ? `第${viewingWeek}周` : '1-16周',
+      colorTag: isCustom ? '#EA580C' : '#4F46E5',
       notes: '',
+      itemType: isCustom ? 'event' : 'course',
+      customStartTime: customPreset?.start,
+      customEndTime: customPreset?.end,
+      specificDate,
     };
-    setWeekExprInput('1-16周');
+    setEditTimeMode(isCustom ? 'custom' : 'period');
+    setCustomStartInput(customPreset?.start ?? '12:00');
+    setCustomEndInput(customPreset?.end ?? '13:00');
+    setIsOneOffEvent(Boolean(customPreset?.oneOff));
+    setWeekExprInput(isCustom ? `第${viewingWeek}周` : '1-16周');
     setEditingCourse(blank);
   };
 
   const openExistingCourseEditor = (course: CourseItem) => {
+    const isCustom = hasCustomTime(course);
+    setEditTimeMode(isCustom ? 'custom' : 'period');
+    setCustomStartInput(course.customStartTime || '12:00');
+    setCustomEndInput(course.customEndTime || '13:00');
+    setIsOneOffEvent(Boolean(course.specificDate));
     setWeekExprInput(course.weekLabel || formatActiveWeeks(course.activeWeeks));
     setEditingCourse({ ...course });
   };
 
   const handleSaveCourseModal = async () => {
     if (!editingCourse || !editingCourse.name.trim()) {
-      showToast('请填写课程名称');
+      showToast(editTimeMode === 'custom' ? '请填写日程/会议名称' : '请填写课程名称');
       return;
     }
+
+    let nextCustomStart: string | undefined;
+    let nextCustomEnd: string | undefined;
+    if (editTimeMode === 'custom') {
+      const s = normalizeHHMM(customStartInput);
+      const e = normalizeHHMM(customEndInput);
+      if (!s || !e) {
+        showToast('请按 HH:mm 格式填写起止时间，例如 12:00 和 13:00');
+        return;
+      }
+      nextCustomStart = s;
+      nextCustomEnd = e;
+    }
+
     const parsedWeeks = parseWeekExpression(
       weekExprInput,
       semester?.totalWeeks ?? 20
     );
+    const nextSpecificDate =
+      editTimeMode === 'custom' && isOneOffEvent && semester
+        ? getDateForWeekAndDay(
+            semester.firstMondayDate,
+            viewingWeek,
+            editingCourse.dayOfWeek
+          )
+        : undefined;
+
     await saveSingleCourse({
       ...editingCourse,
       name: editingCourse.name.trim(),
-      activeWeeks: parsedWeeks,
-      weekLabel: weekExprInput.trim() || formatActiveWeeks(parsedWeeks),
+      itemType: editTimeMode === 'custom' ? 'event' : 'course',
+      customStartTime: nextCustomStart,
+      customEndTime: nextCustomEnd,
+      specificDate: nextSpecificDate,
+      activeWeeks: nextSpecificDate ? [viewingWeek] : parsedWeeks,
+      weekLabel: nextSpecificDate
+        ? `仅 ${nextSpecificDate.slice(5)}`
+        : weekExprInput.trim() || formatActiveWeeks(parsedWeeks),
       colorTag: editingCourse.name
         ? pickCourseColor(editingCourse.name.trim())
         : editingCourse.colorTag,
@@ -148,6 +225,27 @@ export function TimetableScreen() {
   };
 
   const periods = semester?.bellSchedule ?? [];
+
+  const customEventsThisWeek = useMemo(() => {
+    if (!semester) return [];
+    return courses
+      .filter((c) => hasCustomTime(c) && isCourseActiveInWeek(c, viewingWeek, semester))
+      .sort(
+        (a, b) =>
+          a.dayOfWeek - b.dayOfWeek ||
+          resolveCourseTimeRange(a, periods).startMin -
+            resolveCourseTimeRange(b, periods).startMin
+      );
+  }, [courses, periods, semester, viewingWeek]);
+
+  const nowDate = new Date();
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const nowIndicatorTop =
+    ((nowMinutes - TIMELINE_START_HOUR * 60) / 60) * TIMELINE_HOUR_HEIGHT;
+  const showNowLine =
+    viewingWeek === actualCurrentWeek &&
+    nowMinutes >= TIMELINE_START_HOUR * 60 &&
+    nowMinutes <= (TIMELINE_END_HOUR + 1) * 60;
 
   return (
     <View style={styles.container}>
@@ -225,10 +323,115 @@ export function TimetableScreen() {
         </View>
       ) : null}
 
+      {/* View Mode Switcher + Quick Custom Event Button */}
+      <View style={styles.modeBar}>
+        <View style={styles.modeSegmentWrap}>
+          <Pressable
+            style={[
+              styles.modeSegmentBtn,
+              viewMode === 'period' && styles.modeSegmentBtnActive,
+            ]}
+            onPress={() => setViewMode('period')}
+          >
+            <Ionicons
+              name="grid-outline"
+              size={13}
+              color={viewMode === 'period' ? '#FFFFFF' : THEME.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeSegmentText,
+                viewMode === 'period' && styles.modeSegmentTextActive,
+              ]}
+            >
+              节次视图
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.modeSegmentBtn,
+              viewMode === 'timeline' && styles.modeSegmentBtnActive,
+            ]}
+            onPress={() => setViewMode('timeline')}
+          >
+            <Ionicons
+              name="time-outline"
+              size={13}
+              color={viewMode === 'timeline' ? '#FFFFFF' : THEME.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeSegmentText,
+                viewMode === 'timeline' && styles.modeSegmentTextActive,
+              ]}
+            >
+              时间轴视图
+            </Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          style={styles.quickEventBtn}
+          onPress={() =>
+            openNewCourseEditor(todayIsoDay, 4, {
+              start: '12:00',
+              end: '13:00',
+              oneOff: true,
+            })
+          }
+        >
+          <Ionicons name="add-circle-outline" size={14} color={THEME.primary} />
+          <Text style={styles.quickEventBtnText}>加自由时段/会议</Text>
+        </Pressable>
+      </View>
+
+      {/* Custom-Time Events Strip when in Period View */}
+      {viewMode === 'period' && customEventsThisWeek.length > 0 ? (
+        <View style={styles.customStripWrap}>
+          <View style={styles.customStripHeader}>
+            <Text style={styles.customStripTitle}>
+              本周课外/自由时段日程（{customEventsThisWeek.length}）
+            </Text>
+            <Pressable onPress={() => setViewMode('timeline')}>
+              <Text style={styles.customStripLink}>切时间轴查看 →</Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {customEventsThisWeek.map((ev) => {
+              const range = resolveCourseTimeRange(ev, periods);
+              return (
+                <Pressable
+                  key={ev.id}
+                  style={[
+                    styles.customEventChip,
+                    { borderLeftColor: ev.colorTag },
+                  ]}
+                  onPress={() => openExistingCourseEditor(ev)}
+                >
+                  <Text style={styles.customEventChipTime}>
+                    {DAY_HEADERS[ev.dayOfWeek - 1]} {range.startTime}-{range.endTime}
+                  </Text>
+                  <Text style={styles.customEventChipName} numberOfLines={1}>
+                    {ev.name}
+                    {ev.classroom ? ` · @${ev.classroom}` : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {/* Weekday Header Row */}
       <View style={styles.dayHeaderBar}>
         <View style={styles.leftAxisCorner}>
-          <Text style={styles.cornerText}>节次</Text>
+          <Text style={styles.cornerText}>
+            {viewMode === 'period' ? '节次' : '时间'}
+          </Text>
         </View>
         {DAY_HEADERS.map((label, idx) => {
           const isToday =
@@ -251,117 +454,255 @@ export function TimetableScreen() {
         })}
       </View>
 
-      {/* 12-Period Scrollable Timetable Grid */}
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 20 }}
-      >
-        <View style={styles.gridBody}>
-          {/* Left Period & Bell Time Axis */}
-          <View style={styles.leftAxisCol}>
-            {Array.from({ length: 12 }, (_, idx) => {
-              const pNum = idx + 1;
-              const bell = periods.find((b) => b.period === pNum);
+      {/* Scrollable Timetable Grid: Period Mode OR Continuous Clock Timeline Mode */}
+      {viewMode === 'period' ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 20 }}
+        >
+          <View style={styles.gridBody}>
+            {/* Left Period & Bell Time Axis */}
+            <View style={styles.leftAxisCol}>
+              {Array.from({ length: 12 }, (_, idx) => {
+                const pNum = idx + 1;
+                const bell = periods.find((b) => b.period === pNum);
+                return (
+                  <View key={pNum} style={styles.axisCell}>
+                    <Text style={styles.axisPeriodNum}>{pNum}</Text>
+                    <Text style={styles.axisBellText}>
+                      {bell?.startTime ?? ''}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* 7 Weekday Columns */}
+            {DAY_HEADERS.map((_, colIdx) => {
+              const isoDay = colIdx + 1;
+              const dayCourses = courses.filter(
+                (c) => c.dayOfWeek === isoDay && !hasCustomTime(c)
+              );
+
+              const sortedForRender = [...dayCourses].sort((a, b) => {
+                const aActive =
+                  semester && isCourseActiveInWeek(a, viewingWeek, semester)
+                    ? 1
+                    : 0;
+                const bActive =
+                  semester && isCourseActiveInWeek(b, viewingWeek, semester)
+                    ? 1
+                    : 0;
+                return aActive - bActive;
+              });
+
               return (
-                <View key={pNum} style={styles.axisCell}>
-                  <Text style={styles.axisPeriodNum}>{pNum}</Text>
-                  <Text style={styles.axisBellText}>
-                    {bell?.startTime ?? ''}
-                  </Text>
+                <View key={`col_${isoDay}`} style={styles.dayColumn}>
+                  {/* Background faint grid cells */}
+                  {Array.from({ length: 12 }, (__, rIdx) => (
+                    <Pressable
+                      key={`cell_${isoDay}_${rIdx}`}
+                      style={styles.bgGridCell}
+                      onLongPress={() => openNewCourseEditor(isoDay, rIdx + 1)}
+                    />
+                  ))}
+
+                  {/* Positioned Course Blocks */}
+                  {sortedForRender.map((course) => {
+                    const isActive = semester
+                      ? isCourseActiveInWeek(course, viewingWeek, semester)
+                      : course.activeWeeks.includes(viewingWeek);
+                    const top = (course.startPeriod - 1) * ROW_HEIGHT + 2;
+                    const span = Math.max(
+                      1,
+                      course.endPeriod - course.startPeriod + 1
+                    );
+                    const height = span * ROW_HEIGHT - 4;
+
+                    return (
+                      <Pressable
+                        key={course.id}
+                        style={[
+                          styles.courseBlock,
+                          {
+                            top,
+                            height,
+                            backgroundColor: isActive
+                              ? `${course.colorTag}22`
+                              : THEME.surfaceSubtle,
+                            borderLeftWidth: 3.5,
+                            borderLeftColor: isActive
+                              ? course.colorTag
+                              : THEME.borderStrong,
+                          },
+                        ]}
+                        onPress={() => openExistingCourseEditor(course)}
+                      >
+                        <Text
+                          style={[
+                            styles.blockTitle,
+                            {
+                              color: isActive
+                                ? THEME.textPrimary
+                                : THEME.textSecondary,
+                            },
+                          ]}
+                          numberOfLines={3}
+                        >
+                          {!isActive ? '[非本周] ' : ''}
+                          {course.name}
+                        </Text>
+                        {course.classroom ? (
+                          <Text
+                            style={[
+                              styles.blockRoom,
+                              {
+                                color: isActive
+                                  ? course.colorTag
+                                  : THEME.textMuted,
+                              },
+                            ]}
+                            numberOfLines={2}
+                          >
+                            @{course.classroom}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
                 </View>
               );
             })}
           </View>
+        </ScrollView>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 24 }}
+        >
+          <View style={styles.gridBody}>
+            {/* Left Real-Clock Hour Axis (07:00 - 23:00) */}
+            <View style={styles.leftAxisCol}>
+              {TIMELINE_HOURS.map((hour) => (
+                <View
+                  key={`hr_${hour}`}
+                  style={[styles.axisCell, { height: TIMELINE_HOUR_HEIGHT }]}
+                >
+                  <Text style={styles.timelineHourText}>
+                    {String(hour).padStart(2, '0')}:00
+                  </Text>
+                </View>
+              ))}
+            </View>
 
-          {/* 7 Weekday Columns */}
-          {DAY_HEADERS.map((_, colIdx) => {
-            const isoDay = colIdx + 1;
-            const dayCourses = courses.filter((c) => c.dayOfWeek === isoDay);
+            {/* 7 Weekday Columns on Real Clock Scale */}
+            {DAY_HEADERS.map((_, colIdx) => {
+              const isoDay = colIdx + 1;
+              const isTodayCol =
+                viewingWeek === actualCurrentWeek && isoDay === todayIsoDay;
+              const dayItems = courses.filter(
+                (c) =>
+                  c.dayOfWeek === isoDay &&
+                  (!semester || isCourseActiveInWeek(c, viewingWeek, semester))
+              );
 
-            // Prefer active courses in viewingWeek when two courses share a slot (e.g. odd vs even week)
-            const sortedForRender = [...dayCourses].sort((a, b) => {
-              const aActive = a.activeWeeks.includes(viewingWeek) ? 1 : 0;
-              const bActive = b.activeWeeks.includes(viewingWeek) ? 1 : 0;
-              return aActive - bActive;
-            });
-
-            return (
-              <View key={`col_${isoDay}`} style={styles.dayColumn}>
-                {/* Background faint grid cells */}
-                {Array.from({ length: 12 }, (__, rIdx) => (
-                  <Pressable
-                    key={`cell_${isoDay}_${rIdx}`}
-                    style={styles.bgGridCell}
-                    onLongPress={() => openNewCourseEditor(isoDay, rIdx + 1)}
-                  />
-                ))}
-
-                {/* Positioned Course Blocks */}
-                {sortedForRender.map((course) => {
-                  const isActive = course.activeWeeks.includes(viewingWeek);
-                  const top = (course.startPeriod - 1) * ROW_HEIGHT + 2;
-                  const span = Math.max(
-                    1,
-                    course.endPeriod - course.startPeriod + 1
-                  );
-                  const height = span * ROW_HEIGHT - 4;
-
-                  return (
+              return (
+                <View key={`tcol_${isoDay}`} style={styles.dayColumn}>
+                  {TIMELINE_HOURS.map((hour) => (
                     <Pressable
-                      key={course.id}
+                      key={`tcell_${isoDay}_${hour}`}
                       style={[
-                        styles.courseBlock,
-                        {
-                          top,
-                          height,
-                          backgroundColor: isActive
-                            ? `${course.colorTag}1C`
-                            : '#F1F5F9',
-                          borderLeftWidth: 3.5,
-                          borderLeftColor: isActive
-                            ? course.colorTag
-                            : '#CBD5E1',
-                        },
+                        styles.bgGridCell,
+                        { height: TIMELINE_HOUR_HEIGHT },
                       ]}
-                      onPress={() => openExistingCourseEditor(course)}
-                    >
-                      <Text
+                      onLongPress={() =>
+                        openNewCourseEditor(isoDay, 1, {
+                          start: `${String(hour).padStart(2, '0')}:00`,
+                          end: `${String(Math.min(23, hour + 1)).padStart(2, '0')}:00`,
+                          oneOff: true,
+                        })
+                      }
+                    />
+                  ))}
+
+                  {showNowLine && isTodayCol ? (
+                    <View
+                      pointerEvents="none"
+                      style={[styles.nowLine, { top: nowIndicatorTop }]}
+                    />
+                  ) : null}
+
+                  {dayItems.map((item) => {
+                    const range = resolveCourseTimeRange(item, periods);
+                    const top =
+                      ((range.startMin - TIMELINE_START_HOUR * 60) / 60) *
+                      TIMELINE_HOUR_HEIGHT;
+                    const height = Math.max(
+                      28,
+                      ((range.endMin - range.startMin) / 60) *
+                        TIMELINE_HOUR_HEIGHT -
+                        2
+                    );
+                    const isEvent = item.itemType === 'event' || range.isCustomTime;
+
+                    return (
+                      <Pressable
+                        key={item.id}
                         style={[
-                          styles.blockTitle,
+                          styles.courseBlock,
                           {
-                            color: isActive
-                              ? THEME.textPrimary
-                              : THEME.textSecondary,
+                            top: Math.max(1, top),
+                            height,
+                            backgroundColor: isEvent
+                              ? `${item.colorTag}30`
+                              : `${item.colorTag}20`,
+                            borderLeftWidth: 3.5,
+                            borderLeftColor: item.colorTag,
+                            borderStyle: isEvent ? 'dashed' : 'solid',
+                            borderWidth: isEvent ? 1 : 0,
+                            borderColor: isEvent ? item.colorTag : 'transparent',
                           },
                         ]}
-                        numberOfLines={3}
+                        onPress={() => openExistingCourseEditor(item)}
                       >
-                        {!isActive ? '[非本周] ' : ''}
-                        {course.name}
-                      </Text>
-                      {course.classroom ? (
                         <Text
                           style={[
-                            styles.blockRoom,
-                            {
-                              color: isActive
-                                ? course.colorTag
-                                : THEME.textMuted,
-                            },
+                            styles.timelineBlockTime,
+                            { color: item.colorTag },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {range.startTime}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.blockTitle,
+                            { color: THEME.textPrimary },
                           ]}
                           numberOfLines={2}
                         >
-                          @{course.classroom}
+                          {item.name}
                         </Text>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            );
-          })}
-        </View>
-      </ScrollView>
+                        {item.classroom && height >= 48 ? (
+                          <Text
+                            style={[
+                              styles.blockRoom,
+                              { color: item.colorTag },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            @{item.classroom}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      )}
 
       {/* Course Edit / Manual Add Modal */}
       <Modal
@@ -372,38 +713,92 @@ export function TimetableScreen() {
       >
         <View style={styles.modalBackdrop}>
           {editingCourse ? (
-            <View style={styles.modalSheet}>
+            <ScrollView
+              style={styles.modalSheet}
+              contentContainerStyle={{ gap: 8, paddingBottom: 26 }}
+              showsVerticalScrollIndicator={false}
+            >
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>编辑课程详情</Text>
+                <Text style={styles.modalTitle}>
+                  {editTimeMode === 'custom' ? '编辑自由时段 / 会议' : '编辑课程详情'}
+                </Text>
                 <Pressable onPress={() => setEditingCourse(null)}>
                   <Ionicons name="close" size={22} color={THEME.textSecondary} />
                 </Pressable>
               </View>
 
-              <Text style={styles.label}>课程名称</Text>
+              {/* Time Mode Toggle: Period vs Free Clock Time */}
+              <View style={styles.editModeSwitchRow}>
+                <Pressable
+                  style={[
+                    styles.editModePill,
+                    editTimeMode === 'period' && styles.editModePillActive,
+                  ]}
+                  onPress={() => setEditTimeMode('period')}
+                >
+                  <Text
+                    style={[
+                      styles.editModePillText,
+                      editTimeMode === 'period' && styles.editModePillTextActive,
+                    ]}
+                  >
+                    按课序号 (1-12节)
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.editModePill,
+                    editTimeMode === 'custom' && styles.editModePillActive,
+                  ]}
+                  onPress={() => setEditTimeMode('custom')}
+                >
+                  <Text
+                    style={[
+                      styles.editModePillText,
+                      editTimeMode === 'custom' && styles.editModePillTextActive,
+                    ]}
+                  >
+                    自由时间 (如 12:00-13:00)
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.label}>
+                {editTimeMode === 'custom' ? '会议 / 活动名称' : '课程名称'}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={editingCourse.name}
                 onChangeText={(v) =>
                   setEditingCourse({ ...editingCourse, name: v })
                 }
-                placeholder="例如：高等数学A"
+                placeholder={
+                  editTimeMode === 'custom'
+                    ? '例如：课题组午间例会 / 社团面试'
+                    : '例如：高等数学A'
+                }
+                placeholderTextColor={THEME.textMuted}
               />
 
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>上课教室</Text>
+                  <Text style={styles.label}>
+                    {editTimeMode === 'custom' ? '地点 / 会议室' : '上课教室'}
+                  </Text>
                   <TextInput
                     style={styles.input}
                     value={editingCourse.classroom}
                     onChangeText={(v) =>
                       setEditingCourse({ ...editingCourse, classroom: v })
                     }
-                    placeholder="如：教三-201"
+                    placeholder="如：北区2号楼110 / 腾讯会议"
+                    placeholderTextColor={THEME.textMuted}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>任课教师</Text>
+                  <Text style={styles.label}>
+                    {editTimeMode === 'custom' ? '联系人 / 备注' : '任课教师'}
+                  </Text>
                   <TextInput
                     style={styles.input}
                     value={editingCourse.teacher}
@@ -411,11 +806,12 @@ export function TimetableScreen() {
                       setEditingCourse({ ...editingCourse, teacher: v })
                     }
                     placeholder="选填"
+                    placeholderTextColor={THEME.textMuted}
                   />
                 </View>
               </View>
 
-              <Text style={styles.label}>上课星期</Text>
+              <Text style={styles.label}>星期</Text>
               <View style={styles.dayRow}>
                 {DAY_HEADERS.map((d, idx) => {
                   const iso = idx + 1;
@@ -441,48 +837,141 @@ export function TimetableScreen() {
                 })}
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>开始节次 (1-12)</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="number-pad"
-                    value={String(editingCourse.startPeriod)}
-                    onChangeText={(v) => {
-                      const n = Math.min(12, Math.max(1, Number(v) || 1));
-                      setEditingCourse({
-                        ...editingCourse,
-                        startPeriod: n,
-                        endPeriod: Math.max(n, editingCourse.endPeriod),
-                      });
-                    }}
-                  />
+              {editTimeMode === 'period' ? (
+                <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>开始节次 (1-12)</Text>
+                    <View style={styles.stepperRow}>
+                      <Pressable
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          const n = Math.max(1, editingCourse.startPeriod - 1);
+                          setEditingCourse({ ...editingCourse, startPeriod: n });
+                        }}
+                      >
+                        <Text style={styles.stepperBtnText}>-</Text>
+                      </Pressable>
+                      <Text style={styles.stepperVal}>
+                        第 {editingCourse.startPeriod} 节
+                      </Text>
+                      <Pressable
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          const n = Math.min(12, editingCourse.startPeriod + 1);
+                          setEditingCourse({
+                            ...editingCourse,
+                            startPeriod: n,
+                            endPeriod: Math.max(n, editingCourse.endPeriod),
+                          });
+                        }}
+                      >
+                        <Text style={styles.stepperBtnText}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>结束节次 (1-12)</Text>
+                    <View style={styles.stepperRow}>
+                      <Pressable
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          const n = Math.max(
+                            editingCourse.startPeriod,
+                            editingCourse.endPeriod - 1
+                          );
+                          setEditingCourse({ ...editingCourse, endPeriod: n });
+                        }}
+                      >
+                        <Text style={styles.stepperBtnText}>-</Text>
+                      </Pressable>
+                      <Text style={styles.stepperVal}>
+                        第 {editingCourse.endPeriod} 节
+                      </Text>
+                      <Pressable
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          const n = Math.min(12, editingCourse.endPeriod + 1);
+                          setEditingCourse({ ...editingCourse, endPeriod: n });
+                        }}
+                      >
+                        <Text style={styles.stepperBtnText}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>结束节次 (1-12)</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="number-pad"
-                    value={String(editingCourse.endPeriod)}
-                    onChangeText={(v) => {
-                      const n = Math.min(
-                        12,
-                        Math.max(editingCourse.startPeriod, Number(v) || 1)
-                      );
-                      setEditingCourse({ ...editingCourse, endPeriod: n });
-                    }}
-                  />
-                </View>
-              </View>
+              ) : (
+                <View style={{ gap: 8 }}>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>开始时间 (HH:mm)</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={customStartInput}
+                        onChangeText={setCustomStartInput}
+                        placeholder="12:00"
+                        placeholderTextColor={THEME.textMuted}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>结束时间 (HH:mm)</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={customEndInput}
+                        onChangeText={setCustomEndInput}
+                        placeholder="13:00"
+                        placeholderTextColor={THEME.textMuted}
+                      />
+                    </View>
+                  </View>
 
-              <Text style={styles.label}>
-                上课周次（支持：1-16周、1-15单周、2-16双周、1-5,8-12周）
-              </Text>
-              <TextInput
-                style={styles.input}
-                value={weekExprInput}
-                onChangeText={setWeekExprInput}
-              />
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {QUICK_TIME_PRESETS.map((p) => (
+                      <Pressable
+                        key={p.label}
+                        style={styles.presetChip}
+                        onPress={() => {
+                          setCustomStartInput(p.start);
+                          setCustomEndInput(p.end);
+                        }}
+                      >
+                        <Text style={styles.presetChipText}>{p.label}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+
+                  <Pressable
+                    style={styles.oneOffRow}
+                    onPress={() => setIsOneOffEvent((v) => !v)}
+                  >
+                    <Ionicons
+                      name={isOneOffEvent ? 'checkbox' : 'square-outline'}
+                      size={18}
+                      color={isOneOffEvent ? THEME.primary : THEME.textMuted}
+                    />
+                    <Text style={styles.oneOffText}>
+                      仅第 {viewingWeek} 周这一天（临时会议，不每周重复）
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {!(editTimeMode === 'custom' && isOneOffEvent) ? (
+                <>
+                  <Text style={styles.label}>
+                    周次（支持：1-16周、1-15单周、2-16双周、1-5,8-12周）
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    value={weekExprInput}
+                    onChangeText={setWeekExprInput}
+                    placeholderTextColor={THEME.textMuted}
+                  />
+                </>
+              ) : null}
 
               <View style={styles.modalFooter}>
                 <Pressable
@@ -502,10 +991,12 @@ export function TimetableScreen() {
                   style={styles.saveCourseBtn}
                   onPress={handleSaveCourseModal}
                 >
-                  <Text style={styles.saveCourseText}>保存课程</Text>
+                  <Text style={styles.saveCourseText}>
+                    {editTimeMode === 'custom' ? '保存自由日程' : '保存课程'}
+                  </Text>
                 </Pressable>
               </View>
-            </View>
+            </ScrollView>
           ) : null}
         </View>
       </Modal>
@@ -513,7 +1004,8 @@ export function TimetableScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.bg,
@@ -802,4 +1294,190 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
+  modeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: THEME.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.border,
+    gap: 8,
+  },
+  modeSegmentWrap: {
+    flexDirection: 'row',
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 10,
+    padding: 2,
+    gap: 2,
+  },
+  modeSegmentBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  modeSegmentBtnActive: {
+    backgroundColor: THEME.primary,
+  },
+  modeSegmentText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  modeSegmentTextActive: {
+    color: '#FFFFFF',
+  },
+  quickEventBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  quickEventBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  customStripWrap: {
+    backgroundColor: THEME.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.border,
+    gap: 6,
+  },
+  customStripHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  customStripTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  customStripLink: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  customEventChip: {
+    backgroundColor: THEME.surfaceSubtle,
+    borderLeftWidth: 3,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: 190,
+  },
+  customEventChipTime: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  customEventChipName: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    marginTop: 1,
+  },
+  timelineHourText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  timelineBlockTime: {
+    fontSize: 9,
+    fontWeight: '800',
+    marginBottom: 1,
+  },
+  nowLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 2,
+    backgroundColor: THEME.danger,
+    zIndex: 10,
+  },
+  editModeSwitchRow: {
+    flexDirection: 'row',
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 11,
+    padding: 3,
+    gap: 4,
+  },
+  editModePill: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  editModePillActive: {
+    backgroundColor: THEME.primary,
+  },
+  editModePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  editModePillTextActive: {
+    color: '#FFFFFF',
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.bg,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    padding: 4,
+  },
+  stepperBtn: {
+    width: 34,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: THEME.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnText: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: THEME.primary,
+  },
+  stepperVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  presetChip: {
+    backgroundColor: THEME.surfaceAccent,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  presetChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
+  },
+  oneOffRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingVertical: 4,
+  },
+  oneOffText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.textPrimary,
+  },
 });
+}

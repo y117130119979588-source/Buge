@@ -103,6 +103,19 @@ export async function checkGithubLatestRelease(
     (a.name ?? '').toLowerCase().endsWith('.apk')
   );
 
+  const rawApkUrl = apkAsset?.browser_download_url || data.html_url || '';
+  const isTrustedGithubHttpsUrl = (u: string) =>
+    /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i.test(
+      u
+    );
+  const safeApkDownloadUrl = isTrustedGithubHttpsUrl(rawApkUrl)
+    ? rawApkUrl
+    : `https://github.com/${repo}/releases/latest`;
+  const safeReleasePageUrl =
+    data.html_url && isTrustedGithubHttpsUrl(data.html_url)
+      ? data.html_url
+      : `https://github.com/${repo}/releases/latest`;
+
   return {
     hasUpdate:
       CURRENT_BUILD_NUMBER === 0 || latestBuildNumber > CURRENT_BUILD_NUMBER,
@@ -110,8 +123,7 @@ export async function checkGithubLatestRelease(
     latestBuildNumber,
     releaseTitle: data.name || latestTag,
     releaseNotes: (data.body || '').trim(),
-    apkDownloadUrl: apkAsset?.browser_download_url || data.html_url || '',
-    releasePageUrl:
-      data.html_url || `https://github.com/${repo}/releases/latest`,
+    apkDownloadUrl: safeApkDownloadUrl,
+    releasePageUrl: safeReleasePageUrl,
   };
 }

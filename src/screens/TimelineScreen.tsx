@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ImageBackground,
   Pressable,
@@ -10,12 +10,15 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
-import { THEME } from '../theme/palette.ts';
+import * as SecureStore from 'expo-secure-store';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { TaskItem } from '../domain/types.ts';
 import {
   getCoursesForDate,
   getCurrentAcademicWeek,
+  hasCustomTime,
 } from '../domain/timetableMath.ts';
 import {
   getCountdownBadge,
@@ -26,18 +29,44 @@ import { formatReadableDateTime } from '../domain/taskDiff.ts';
 import { TaskDetailModal } from '../components/TaskDetailModal.tsx';
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
-const URGENCY_COLORS: Record<
-  CountdownUrgency,
-  { bg: string; text: string }
-> = {
-  overdue: { bg: THEME.dangerSoft, text: THEME.danger },
-  critical: { bg: '#FFEDD5', text: '#C2410C' },
-  soon: { bg: THEME.warningSoft, text: THEME.warning },
-  normal: { bg: THEME.surfaceAccent, text: THEME.primary },
-  done: { bg: THEME.successSoft, text: THEME.success },
-};
+function getUrgencyColors(
+  theme: ThemePalette
+): Record<CountdownUrgency, { bg: string; text: string }> {
+  return {
+    overdue: { bg: theme.dangerSoft, text: theme.danger },
+    critical: {
+      bg: theme.isDark ? '#431407' : '#FFEDD5',
+      text: theme.isDark ? '#FB923C' : '#C2410C',
+    },
+    soon: { bg: theme.warningSoft, text: theme.warning },
+    normal: { bg: theme.surfaceAccent, text: theme.primary },
+    done: { bg: theme.successSoft, text: theme.success },
+  };
+}
+
+type PlanLayoutMode = 'timeline' | 'board' | 'focus';
+const PLAN_LAYOUT_STORE_KEY = 'campus_plan_layout_v1';
 
 export function TimelineScreen() {
+  const { theme: THEME, cycleTheme } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
+  const URGENCY_COLORS = useMemo(() => getUrgencyColors(THEME), [THEME]);
+  const [planLayout, setPlanLayoutState] = useState<PlanLayoutMode>('timeline');
+
+  useEffect(() => {
+    SecureStore.getItemAsync(PLAN_LAYOUT_STORE_KEY)
+      .then((saved) => {
+        if (saved === 'timeline' || saved === 'board' || saved === 'focus') {
+          setPlanLayoutState(saved);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const setPlanLayout = (mode: PlanLayoutMode) => {
+    setPlanLayoutState(mode);
+    SecureStore.setItemAsync(PLAN_LAYOUT_STORE_KEY, mode).catch(() => {});
+  };
   const {
     tasks,
     courses,
@@ -74,6 +103,11 @@ export function TimelineScreen() {
   const { activeSections, completedItems } = useMemo(
     () => groupTasksIntoTimeline(tasks, now),
     [now, tasks]
+  );
+
+  const flatActiveTasks = useMemo(
+    () => activeSections.flatMap((s) => s.items),
+    [activeSections]
   );
 
   const handleQuickClipboardParse = async () => {
@@ -145,9 +179,9 @@ export function TimelineScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Elevated Aurora Glass Hero Overview Card */}
+      {/* Elevated Theme Hero Overview Card */}
       <ImageBackground
-        source={require('../../assets/hero-banner.jpg')}
+        source={THEME.heroImage}
         style={styles.heroCard}
         imageStyle={{ borderRadius: 20 }}
         resizeMode="cover"
@@ -157,15 +191,27 @@ export function TimelineScreen() {
             <Text style={styles.heroDate}>{todayLabel}</Text>
             <Text style={styles.heroTitle}>不鸽 · 今日排期</Text>
           </View>
-          <Pressable
-            style={styles.heroWeekBadge}
-            onPress={() => setActiveTab('timetable')}
-          >
-            <Ionicons name="school" size={13} color="#FFFFFF" />
-            <Text style={styles.heroWeekText}>
-              第 {Math.max(1, currentWeek)} 周
-            </Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Pressable
+              style={styles.heroWeekBadge}
+              onPress={() => {
+                const next = cycleTheme();
+                showToast(`🎨 已切换主题：${next.name}`);
+              }}
+            >
+              <Ionicons name="color-palette" size={13} color="#FFFFFF" />
+              <Text style={styles.heroWeekText}>{THEME.name}</Text>
+            </Pressable>
+            <Pressable
+              style={styles.heroWeekBadge}
+              onPress={() => setActiveTab('timetable')}
+            >
+              <Ionicons name="school" size={13} color="#FFFFFF" />
+              <Text style={styles.heroWeekText}>
+                第 {Math.max(1, currentWeek)} 周
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.heroStatsRow}>
@@ -269,8 +315,10 @@ export function TimelineScreen() {
                   ]}
                 >
                   <Text style={styles.courseTimeText}>
-                    {item.startTime} - {item.endTime} · 第{item.course.startPeriod}-
-                    {item.course.endPeriod}节
+                    {item.startTime} - {item.endTime} ·{' '}
+                    {hasCustomTime(item.course)
+                      ? '自由日程'
+                      : `第${item.course.startPeriod}-${item.course.endPeriod}节`}
                   </Text>
                   <Text style={styles.courseNameText} numberOfLines={1}>
                     {item.course.name}
@@ -312,7 +360,49 @@ export function TimelineScreen() {
           </View>
         ) : null}
 
-        {/* DDL Timeline Sections */}
+        {/* Plan Layout Mode Switcher */}
+        {activeSections.length > 0 ? (
+          <View style={styles.layoutBar}>
+            <Text style={styles.sectionTitle}>📌 计划排期</Text>
+            <View style={styles.layoutSegment}>
+              {(
+                [
+                  { id: 'timeline', label: '时间流', icon: 'git-commit-outline' },
+                  { id: 'board', label: '双列看板', icon: 'grid-outline' },
+                  { id: 'focus', label: '头号冲刺', icon: 'flame-outline' },
+                ] as const
+              ).map((m) => {
+                const active = planLayout === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    style={[
+                      styles.layoutPill,
+                      active && styles.layoutPillActive,
+                    ]}
+                    onPress={() => setPlanLayout(m.id)}
+                  >
+                    <Ionicons
+                      name={m.icon}
+                      size={12}
+                      color={active ? '#FFFFFF' : THEME.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.layoutPillText,
+                        active && styles.layoutPillTextActive,
+                      ]}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* DDL Plan Views: Timeline / 2-Column Board / Focus Sprint */}
         {activeSections.length === 0 && completedItems.length === 0 ? (
           <View style={styles.emptyStateCard}>
             <View style={styles.emptyIconWrap}>
@@ -338,6 +428,182 @@ export function TimelineScreen() {
               </Pressable>
             </View>
           </View>
+        ) : planLayout === 'board' ? (
+          <View style={styles.boardGrid}>
+            {flatActiveTasks.map((task) => {
+              const badge = getCountdownBadge(task, now);
+              const colors = URGENCY_COLORS[badge.urgency];
+              return (
+                <Pressable
+                  key={task.id}
+                  style={styles.boardCard}
+                  onPress={() => setSelectedTask(task)}
+                >
+                  <View
+                    style={[
+                      styles.boardTopStripe,
+                      { backgroundColor: colors.text },
+                    ]}
+                  />
+                  <View style={styles.boardCardBody}>
+                    <View style={styles.boardCardTopRow}>
+                      <View
+                        style={[
+                          styles.countdownPill,
+                          { backgroundColor: colors.bg },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.countdownText,
+                            { color: colors.text },
+                          ]}
+                        >
+                          {badge.label}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => toggleTaskStatus(task.id)}
+                        hitSlop={8}
+                      >
+                        <Ionicons
+                          name="ellipse-outline"
+                          size={20}
+                          color={colors.text}
+                        />
+                      </Pressable>
+                    </View>
+                    <Text style={styles.boardCardTitle} numberOfLines={2}>
+                      {task.title}
+                    </Text>
+                    <Text style={styles.boardCardDue} numberOfLines={1}>
+                      {formatReadableDateTime(task.dueAt)}
+                    </Text>
+                    {task.courseName ? (
+                      <View style={styles.courseTag}>
+                        <Text style={styles.courseTagText} numberOfLines={1}>
+                          {task.courseName}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : planLayout === 'focus' && flatActiveTasks.length > 0 ? (
+          <View style={styles.focusWrap}>
+            {(() => {
+              const topTask = flatActiveTasks[0];
+              const badge = getCountdownBadge(topTask, now);
+              const restTasks = flatActiveTasks.slice(1);
+              return (
+                <>
+                  <ImageBackground
+                    source={THEME.heroImage}
+                    style={[
+                      styles.focusHeroCard,
+                      { backgroundColor: THEME.heroFallbackBg },
+                    ]}
+                    imageStyle={{ borderRadius: 20 }}
+                    resizeMode="cover"
+                  >
+                    <View style={styles.focusHeroScrim}>
+                      <View style={styles.focusTopRow}>
+                        <View style={styles.focusTagPill}>
+                          <Ionicons name="flame" size={13} color="#FDE047" />
+                          <Text style={styles.focusTagText}>当前头号目标</Text>
+                        </View>
+                        <Text style={styles.focusCountdownBig}>
+                          {badge.label}
+                        </Text>
+                      </View>
+                      <Text style={styles.focusTitle} numberOfLines={2}>
+                        {topTask.title}
+                      </Text>
+                      <Text style={styles.focusMeta}>
+                        截止：{formatReadableDateTime(topTask.dueAt)}
+                        {topTask.courseName ? ` · ${topTask.courseName}` : ''}
+                        {topTask.location ? ` · @${topTask.location}` : ''}
+                      </Text>
+                      <View style={styles.focusActionRow}>
+                        <Pressable
+                          style={styles.focusDoneBtn}
+                          onPress={() => toggleTaskStatus(topTask.id)}
+                        >
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={16}
+                            color={THEME.primary}
+                          />
+                          <Text style={styles.focusDoneBtnText}>标记完成</Text>
+                        </Pressable>
+                        <Pressable
+                          style={styles.focusDetailBtn}
+                          onPress={() => setSelectedTask(topTask)}
+                        >
+                          <Text style={styles.focusDetailBtnText}>
+                            查看详情 ›
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </ImageBackground>
+
+                  {restTasks.length > 0 ? (
+                    <View style={styles.focusQueueCard}>
+                      <Text style={styles.focusQueueHeader}>
+                        接下来排队（{restTasks.length}）
+                      </Text>
+                      {restTasks.map((t) => {
+                        const b = getCountdownBadge(t, now);
+                        const c = URGENCY_COLORS[b.urgency];
+                        return (
+                          <Pressable
+                            key={t.id}
+                            style={styles.focusQueueRow}
+                            onPress={() => setSelectedTask(t)}
+                          >
+                            <Pressable
+                              onPress={() => toggleTaskStatus(t.id)}
+                              hitSlop={8}
+                            >
+                              <Ionicons
+                                name="ellipse-outline"
+                                size={18}
+                                color={c.text}
+                              />
+                            </Pressable>
+                            <Text
+                              style={styles.focusQueueTitle}
+                              numberOfLines={1}
+                            >
+                              {t.title}
+                            </Text>
+                            <View
+                              style={[
+                                styles.countdownPill,
+                                { backgroundColor: c.bg },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.countdownText,
+                                  { color: c.text },
+                                ]}
+                              >
+                                {b.label}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </>
+              );
+            })()}
+          </View>
         ) : (
           activeSections.map((section) => (
             <View key={section.key} style={styles.timelineGroup}>
@@ -352,7 +618,13 @@ export function TimelineScreen() {
                 <Text style={styles.groupCountText}>{section.items.length}</Text>
               </View>
 
-              <View style={styles.groupList}>
+              <View
+                style={[
+                  styles.groupList,
+                  styles.timelineRailWrap,
+                  { borderLeftColor: `${section.accentColor}44` },
+                ]}
+              >
                 {section.items.map((task) => {
                   const badge = getCountdownBadge(task, now);
                   const colors = URGENCY_COLORS[badge.urgency];
@@ -505,7 +777,8 @@ export function TimelineScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.bg,
@@ -514,7 +787,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 14,
     marginTop: 8,
     marginBottom: 10,
-    backgroundColor: '#4338CA',
+    backgroundColor: THEME.heroFallbackBg,
     borderRadius: 20,
     padding: 15,
     gap: 12,
@@ -934,4 +1207,190 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: THEME.textSecondary,
   },
+  layoutBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    marginTop: 2,
+  },
+  layoutSegment: {
+    flexDirection: 'row',
+    backgroundColor: THEME.surface,
+    borderRadius: 11,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    gap: 2,
+  },
+  layoutPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  layoutPillActive: {
+    backgroundColor: THEME.primary,
+  },
+  layoutPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  layoutPillTextActive: {
+    color: '#FFFFFF',
+  },
+  timelineRailWrap: {
+    borderLeftWidth: 2,
+    paddingLeft: 10,
+    marginLeft: 4,
+  },
+  boardGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 14,
+  },
+  boardCard: {
+    width: '48.3%',
+    backgroundColor: THEME.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    overflow: 'hidden',
+    elevation: 1,
+  },
+  boardTopStripe: {
+    height: 4,
+    width: '100%',
+  },
+  boardCardBody: {
+    padding: 11,
+    gap: 7,
+  },
+  boardCardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  boardCardTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    lineHeight: 18,
+    minHeight: 36,
+  },
+  boardCardDue: {
+    fontSize: 11,
+    color: THEME.textSecondary,
+  },
+  focusWrap: {
+    gap: 12,
+    marginBottom: 14,
+  },
+  focusHeroCard: {
+    borderRadius: 20,
+    overflow: 'hidden',
+    elevation: 4,
+  },
+  focusHeroScrim: {
+    backgroundColor: 'rgba(15, 23, 42, 0.42)',
+    padding: 16,
+    gap: 10,
+  },
+  focusTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  focusTagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  focusTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  focusCountdownBig: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#FEF08A',
+  },
+  focusTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    lineHeight: 27,
+  },
+  focusMeta: {
+    fontSize: 12,
+    color: '#E2E8F0',
+  },
+  focusActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  focusDoneBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  focusDoneBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: THEME.primary,
+  },
+  focusDetailBtn: {
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  focusDetailBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  focusQueueCard: {
+    backgroundColor: THEME.surface,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    gap: 8,
+  },
+  focusQueueHeader: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textSecondary,
+  },
+  focusQueueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 5,
+    borderTopWidth: 1,
+    borderTopColor: THEME.border,
+  },
+  focusQueueTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: THEME.textPrimary,
+  },
 });
+}

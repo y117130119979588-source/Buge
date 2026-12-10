@@ -173,6 +173,22 @@ export function extractAndValidateAIEnvelope(
                 .filter((w) => Number.isInteger(w) && w >= 1 && w <= 25)
             : parseWeekExpression(weekExpr);
 
+        const customStartTime = normalizeHHMM(
+          typeof c.customStartTime === 'string' ? c.customStartTime : ''
+        );
+        const customEndTime = normalizeHHMM(
+          typeof c.customEndTime === 'string' ? c.customEndTime : ''
+        );
+        const specificDate =
+          typeof c.specificDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(c.specificDate.trim())
+            ? c.specificDate.trim()
+            : undefined;
+        const itemType =
+          c.itemType === 'event' || (customStartTime && customEndTime)
+            ? 'event'
+            : 'course';
+
         courses.push({
           name,
           teacher: String(c.teacher ?? '').trim(),
@@ -183,6 +199,10 @@ export function extractAndValidateAIEnvelope(
           weekExpr,
           activeWeeks,
           notes: String(c.notes ?? '').trim(),
+          itemType,
+          customStartTime: customStartTime || undefined,
+          customEndTime: customEndTime || undefined,
+          specificDate,
         });
       }
       if (courses.length > 0) {

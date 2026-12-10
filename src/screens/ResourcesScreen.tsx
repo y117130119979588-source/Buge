@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   ImageBackground,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -12,11 +12,19 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Sharing from 'expo-sharing';
+import * as ImagePicker from 'expo-image-picker';
 import { Directory, File, Paths } from 'expo-file-system';
-import { THEME } from '../theme/palette.ts';
+import { type ThemePalette } from '../theme/palette.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { ResourceSourceType, StudyResource } from '../domain/types.ts';
+import {
+  classifyResourcePreview,
+  parseTagsInput,
+} from '../domain/resourceClassifier.ts';
+import { ResourceViewerModal } from '../components/ResourceViewerModal.tsx';
+
+const PRESET_TAGS = ['PPT课件', '考试真题', '复习重点', '课堂板书', '实验资料', '笔记'];
 
 function inferSubjectAndTags(
   title: string,
@@ -70,12 +78,32 @@ function inferSubjectAndTags(
 }
 
 export function ResourcesScreen() {
-  const { courses, resources, addStudyResource, removeStudyResource, showToast } =
-    useAppStore();
+  const { theme: THEME } = useTheme();
+  const styles = useMemo(() => createStyles(THEME), [THEME]);
+  const {
+    courses,
+    resources,
+    addStudyResource,
+    updateStudyResource,
+    removeStudyResource,
+    showToast,
+  } = useAppStore();
 
   const [selectedSubject, setSelectedSubject] = useState('全部');
   const [searchQuery, setSearchQuery] = useState('');
   const [driveModalOpen, setDriveModalOpen] = useState(false);
+
+  // In-app viewer state
+  const [viewingResourceId, setViewingResourceId] = useState<string | null>(null);
+
+  // Edit resource modal state
+  const [editingResource, setEditingResource] = useState<StudyResource | null>(
+    null
+  );
+  const [editTitle, setEditTitle] = useState('');
+  const [editSubject, setEditSubject] = useState('');
+  const [editTagsText, setEditTagsText] = useState('');
+  const [editNotes, setEditNotes] = useState('');
 
   // Add Google Drive / Link modal state
   const [linkTitle, setLinkTitle] = useState('');
@@ -111,6 +139,137 @@ export function ResourcesScreen() {
     });
   }, [resources, searchQuery, selectedSubject]);
 
+  const viewingResource = useMemo(
+    () => resources.find((r) => r.id === viewingResourceId) ?? null,
+    [resources, viewingResourceId]
+  );
+
+  const siblingImages = useMemo(
+    () =>
+      filteredResources.filter(
+        (item) => classifyResourcePreview(item) === 'image'
+      ),
+    [filteredResources]
+  );
+
+  const openEditModal = (item: StudyResource) => {
+    setEditingResource(item);
+    setEditTitle(item.title);
+    setEditSubject(item.subject);
+    setEditTagsText(item.tags.join(', '));
+    setEditNotes(item.notes);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingResource) return;
+    const nextTitle = editTitle.trim() || editingResource.title;
+    const nextSubject = editSubject.trim() || '通用复习资料';
+    const nextTags = parseTagsInput(editTagsText);
+    await updateStudyResource({
+      ...editingResource,
+      title: nextTitle,
+      subject: nextSubject,
+      tags: nextTags,
+      notes: editNotes.trim(),
+    });
+    setEditingResource(null);
+  };
+
+  const handleConfirmDelete = (item: StudyResource) => {
+    Alert.alert(
+      '删除资料',
+      `确定移除「${item.title}」吗？${
+        item.sourceType === 'wechat_local'
+          ? '\n（将同时清理 App 资料库中保存的本地副本）'
+          : ''
+      }`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '删除',
+          style: 'destructive',
+          onPress: () => {
+            if (viewingResourceId === item.id) {
+              setViewingResourceId(null);
+            }
+            void removeStudyResource(item.id);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleImportPhotos = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showToast('需要相册权限才能导入板书或笔记照片');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        quality: 0.92,
+      });
+      if (picked.canceled || !picked.assets || picked.assets.length === 0) {
+        return;
+      }
+
+      const vaultDir = new Directory(Paths.document, 'study_vault');
+      if (!vaultDir.exists) {
+        vaultDir.create({ intermediates: true, idempotent: true });
+      }
+
+      const defaultSubj =
+        selectedSubject !== '全部' ? selectedSubject : '通用复习资料';
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      for (let idx = 0; idx < picked.assets.length; idx++) {
+        const asset = picked.assets[idx];
+        const rawName =
+          asset.fileName ||
+          `课堂板书_${dateStr}_${idx + 1}.jpg`;
+        const safeName = `${Date.now()}_${idx}_${rawName.replace(/[^\w.\-\u4e00-\u9fa5]/g, '_')}`;
+        let finalUri = asset.uri;
+        try {
+          const src = new File(asset.uri);
+          const dest = new File(vaultDir, safeName);
+          await src.copy(dest);
+          finalUri = dest.uri;
+        } catch {
+          // Keep original URI if copy fails
+        }
+
+        const inferred = inferSubjectAndTags(
+          rawName,
+          knownCourseNames,
+          'wechat_local'
+        );
+        const subject =
+          selectedSubject !== '全部'
+            ? defaultSubj
+            : inferred.subject;
+
+        await addStudyResource({
+          title: rawName,
+          subject,
+          sourceType: 'wechat_local',
+          uriOrUrl: finalUri,
+          mimeType: asset.mimeType || 'image/jpeg',
+          tags: Array.from(new Set(['课堂板书', '图片笔记', ...inferred.tags])).slice(
+            0,
+            3
+          ),
+          notes: '从手机相册导入，可在资料库直接左右翻看',
+        });
+      }
+    } catch (err) {
+      showToast(
+        `导入图片失败：${err instanceof Error ? err.message : '请重试'}`
+      );
+    }
+  };
+
   const handleImportWeChatFile = async () => {
     try {
       const picked = await DocumentPicker.getDocumentAsync({
@@ -139,18 +298,22 @@ export function ResourcesScreen() {
           // Keep original cached URI if direct copy isn't permitted
         }
 
-        const { subject, tags } = inferSubjectAndTags(
+        const inferred = inferSubjectAndTags(
           asset.name,
           knownCourseNames,
           'wechat_local'
         );
+        const subject =
+          selectedSubject !== '全部' && inferred.subject === '通用复习资料'
+            ? selectedSubject
+            : inferred.subject;
         await addStudyResource({
           title: asset.name,
           subject,
           sourceType: 'wechat_local',
           uriOrUrl: finalUri,
           mimeType: asset.mimeType || 'application/octet-stream',
-          tags,
+          tags: inferred.tags,
           notes: '已归档至手机本地资料库',
         });
       }
@@ -194,37 +357,42 @@ export function ResourcesScreen() {
     setDriveModalOpen(false);
   };
 
-  const handleOpenResource = async (item: StudyResource) => {
-    try {
-      if (item.sourceType === 'wechat_local') {
-        const canShare = await Sharing.isAvailableAsync();
-        if (canShare) {
-          await Sharing.shareAsync(item.uriOrUrl, {
-            mimeType: item.mimeType || undefined,
-            dialogTitle: `打开资料：${item.title}`,
-          });
-          return;
-        }
-      }
-      await Linking.openURL(item.uriOrUrl);
-    } catch {
-      showToast('无法直接打开该文件，请确认文件未被系统清理或链接格式正确');
-    }
+  const handleOpenResource = (item: StudyResource) => {
+    setViewingResourceId(item.id);
   };
 
   const getFileVisual = (item: StudyResource) => {
+    const kind = classifyResourcePreview(item);
     if (item.sourceType === 'google_drive') {
       return {
         icon: 'logo-google' as const,
         bg: '#DCFCE7',
         color: '#15803D',
+        badge: '内置网页',
       };
     }
-    if (/\.pdf$/i.test(item.title)) {
+    if (kind === 'image') {
+      return {
+        icon: 'image' as const,
+        bg: '#F3E8FF',
+        color: '#7C3AED',
+        badge: '直接翻图',
+      };
+    }
+    if (kind === 'pdf') {
       return {
         icon: 'document-text' as const,
         bg: '#FEE2E2',
         color: '#DC2626',
+        badge: '内置阅读',
+      };
+    }
+    if (kind === 'text') {
+      return {
+        icon: 'reader' as const,
+        bg: '#CCFBF1',
+        color: '#0F766E',
+        badge: '内置阅读',
       };
     }
     if (/\.(ppt|pptx)$/i.test(item.title)) {
@@ -232,6 +400,7 @@ export function ResourcesScreen() {
         icon: 'easel' as const,
         bg: '#FFEDD5',
         color: '#EA580C',
+        badge: '外部打开',
       };
     }
     if (/\.(doc|docx)$/i.test(item.title)) {
@@ -239,20 +408,30 @@ export function ResourcesScreen() {
         icon: 'document' as const,
         bg: '#DBEAFE',
         color: '#2563EB',
+        badge: '外部打开',
+      };
+    }
+    if (kind === 'web') {
+      return {
+        icon: 'globe-outline' as const,
+        bg: '#E0F2FE',
+        color: '#0284C7',
+        badge: '内置网页',
       };
     }
     return {
       icon: 'folder-open' as const,
       bg: THEME.primarySoft,
       color: THEME.primary,
+      badge: '本地文件',
     };
   };
 
   return (
     <View style={styles.container}>
-      {/* Aurora Glass Header Card */}
+      {/* Theme Hero Header Card */}
       <ImageBackground
-        source={require('../../assets/hero-banner.jpg')}
+        source={THEME.heroImage}
         style={styles.heroCard}
         imageStyle={{ borderRadius: 20 }}
         resizeMode="cover"
@@ -267,7 +446,7 @@ export function ResourcesScreen() {
           </View>
         </View>
         <Text style={styles.heroSub}>
-          把微信里各科 PPT/真题 PDF 和 Google Drive 复习文件夹按课表学科归档，考前一点直达！
+          资料原文件直接保存在手机本地，PDF、课堂板书照片与文本笔记点开即可在 App 内直接翻阅！
         </Text>
 
         <View style={styles.heroBtnRow}>
@@ -275,15 +454,22 @@ export function ResourcesScreen() {
             style={styles.heroBtnPrimary}
             onPress={handleImportWeChatFile}
           >
-            <Ionicons name="chatbubble-ellipses" size={16} color={THEME.primary} />
-            <Text style={styles.heroBtnPrimaryText}>导入微信/本地文件</Text>
+            <Ionicons name="document-attach" size={15} color={THEME.primary} />
+            <Text style={styles.heroBtnPrimaryText}>导入文件</Text>
+          </Pressable>
+          <Pressable
+            style={styles.heroBtnGhost}
+            onPress={handleImportPhotos}
+          >
+            <Ionicons name="images-outline" size={15} color="#FFFFFF" />
+            <Text style={styles.heroBtnGhostText}>导入板书图</Text>
           </Pressable>
           <Pressable
             style={styles.heroBtnGhost}
             onPress={() => setDriveModalOpen(true)}
           >
-            <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.heroBtnGhostText}>挂载 Google Drive</Text>
+            <Ionicons name="link-outline" size={15} color="#FFFFFF" />
+            <Text style={styles.heroBtnGhostText}>存网页链接</Text>
           </Pressable>
         </View>
       </ImageBackground>
@@ -373,25 +559,46 @@ export function ResourcesScreen() {
                     <View style={styles.subjTag}>
                       <Text style={styles.subjTagText}>{item.subject}</Text>
                     </View>
+                    <View style={styles.previewBadge}>
+                      <Text style={styles.previewBadgeText}>{vis.badge}</Text>
+                    </View>
                     {item.tags.map((t) => (
                       <View key={t} style={styles.miniTag}>
                         <Text style={styles.miniTagText}>{t}</Text>
                       </View>
                     ))}
                   </View>
+                  {item.notes ? (
+                    <Text style={styles.resNotes} numberOfLines={1}>
+                      {item.notes}
+                    </Text>
+                  ) : null}
                 </View>
 
-                <Pressable
-                  onPress={() => removeStudyResource(item.id)}
-                  hitSlop={10}
-                  style={{ padding: 4 }}
-                >
-                  <Ionicons
-                    name="trash-outline"
-                    size={17}
-                    color={THEME.textMuted}
-                  />
-                </Pressable>
+                <View style={styles.cardActionsCol}>
+                  <Pressable
+                    onPress={() => openEditModal(item)}
+                    hitSlop={8}
+                    style={{ padding: 4 }}
+                  >
+                    <Ionicons
+                      name="create-outline"
+                      size={17}
+                      color={THEME.primary}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleConfirmDelete(item)}
+                    hitSlop={8}
+                    style={{ padding: 4 }}
+                  >
+                    <Ionicons
+                      name="trash-outline"
+                      size={17}
+                      color={THEME.textMuted}
+                    />
+                  </Pressable>
+                </View>
               </Pressable>
             );
           })
@@ -466,11 +673,120 @@ export function ResourcesScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Edit Resource Metadata Modal */}
+      <Modal
+        visible={Boolean(editingResource)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEditingResource(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>编辑资料分类与备注</Text>
+              <Pressable onPress={() => setEditingResource(null)}>
+                <Ionicons name="close" size={22} color={THEME.textSecondary} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.label}>资料名称</Text>
+            <TextInput
+              style={styles.input}
+              value={editTitle}
+              onChangeText={setEditTitle}
+              placeholder="输入更容易辨认的资料标题"
+              placeholderTextColor={THEME.textMuted}
+            />
+
+            <Text style={styles.label}>所属学科</Text>
+            <TextInput
+              style={styles.input}
+              value={editSubject}
+              onChangeText={setEditSubject}
+              placeholder={knownCourseNames[0] || '如：高等数学A'}
+              placeholderTextColor={THEME.textMuted}
+            />
+
+            {knownCourseNames.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 4 }}
+              >
+                {knownCourseNames.map((name) => (
+                  <Pressable
+                    key={name}
+                    style={styles.quickPickChip}
+                    onPress={() => setEditSubject(name)}
+                  >
+                    <Text style={styles.quickPickText}>{name}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            <Text style={styles.label}>标签（用逗号或空格分隔）</Text>
+            <TextInput
+              style={styles.input}
+              value={editTagsText}
+              onChangeText={setEditTagsText}
+              placeholder="如：考试真题, 复习重点"
+              placeholderTextColor={THEME.textMuted}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 4 }}
+            >
+              {PRESET_TAGS.map((tag) => (
+                <Pressable
+                  key={tag}
+                  style={styles.quickPickChip}
+                  onPress={() => {
+                    const current = parseTagsInput(editTagsText);
+                    if (!current.includes(tag)) {
+                      setEditTagsText([...current, tag].join(', '));
+                    }
+                  }}
+                >
+                  <Text style={styles.quickPickText}>+ {tag}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            <Text style={styles.label}>备注 / 复习要点</Text>
+            <TextInput
+              style={[styles.input, { minHeight: 68, textAlignVertical: 'top' }]}
+              value={editNotes}
+              onChangeText={setEditNotes}
+              placeholder="例如：第 3 章积分题老师划了重点..."
+              placeholderTextColor={THEME.textMuted}
+              multiline
+            />
+
+            <Pressable style={styles.saveLinkBtn} onPress={handleSaveEdit}>
+              <Text style={styles.saveLinkBtnText}>保存修改</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* In-App Fullscreen Resource Viewer (Images / Text / PDF / Web / External) */}
+      <ResourceViewerModal
+        visible={Boolean(viewingResource)}
+        resource={viewingResource}
+        siblingImages={siblingImages}
+        onClose={() => setViewingResourceId(null)}
+        onEdit={(res) => openEditModal(res)}
+        onToast={showToast}
+      />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(THEME: ThemePalette) {
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.bg,
@@ -478,7 +794,7 @@ const styles = StyleSheet.create({
   heroCard: {
     marginHorizontal: 14,
     marginTop: 10,
-    backgroundColor: '#3730A3',
+    backgroundColor: THEME.heroFallbackBg,
     borderRadius: 20,
     padding: 16,
     gap: 8,
@@ -493,7 +809,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1.2,
-    color: '#A5B4FC',
+    color: THEME.heroEyebrowColor,
   },
   heroTitle: {
     fontSize: 20,
@@ -515,7 +831,7 @@ const styles = StyleSheet.create({
   heroSub: {
     fontSize: 12,
     lineHeight: 17,
-    color: '#E0E7FF',
+    color: THEME.heroSubColor,
   },
   heroBtnRow: {
     flexDirection: 'row',
@@ -674,6 +990,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: THEME.textSecondary,
   },
+  previewBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  previewBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#047857',
+  },
+  resNotes: {
+    fontSize: 11,
+    color: THEME.textMuted,
+    marginTop: 1,
+  },
+  cardActionsCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
@@ -739,3 +1076,4 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 });
+}

@@ -15,6 +15,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-intent-launcher": "~58.0.3",
     "expo-linking": "~58.0.17",
+    "expo-media-library": "~58.0.15",
     "expo-notifications": "~58.1.11",
     "expo-secure-store": "~58.0.4",
     "expo-sharing": "~58.0.24",
@@ -31,8 +32,8 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "test": "node --test src/domain/__tests__/domain.test.ts",
     "typecheck": "tsc --noEmit"

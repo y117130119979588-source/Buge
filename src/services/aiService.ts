@@ -247,8 +247,13 @@ ${JSON.stringify(compactTasks)}
         "skipUi": true
       }
     },
-    // 4. 课表图片解析（当图片是大学课程表，或 hint="timetable" 时，完整提取所有格子里的课程；若同一格有单双周或分段周两门课，拆成两条记录）：
-    // 【重要】：如果课表截图左侧时间轴或格子里印有每小节的精确上下课时间（如 第1节 08:20-09:05、第2节 09:15-10:00 等），必须同时在 actions 数组里额外输出一个 PARSE_BELL_SCHEDULE 动作来同步学校真实作息时间！
+    // 4. 课表图片解析 & 自由时段会议/日程（当图片是大学课程表，或 hint="timetable"，或用户明确说要安排某时段会议/活动如"明天12:00-13:00开会"时）：
+    // 【极其重要 - 课表识图防错规则】：
+    //   a) 必须逐列（周一→周日）严格对照顶部星期列标题扫描，严禁把相邻列的课程复制或串行到空白列！
+    //   b) 绝对不要默认所有课都是 2 节！仔细比对每个彩色色块的顶部边界和底部边界对应的左侧节次数字：
+    //      大学课表经常出现 3 节连堂（如 5-7 节、9-11 节）、4 节连堂或 1 节单课，必须精确输出真实的 startPeriod 和 endPeriod！
+    //   c) 如果课表截图左侧时间轴印有每小节的精确上下课时间（如 第1节 08:00-08:45、第12节 20:30-22:00），必须同时在 actions 里输出 PARSE_BELL_SCHEDULE！
+    //   d) 如果是不在课序号内的自定义时间活动/会议（例如 12:00-13:00 开会），请设置 itemType="event"，并填 customStartTime="12:00"、customEndTime="13:00"（一次性会议同时填 specificDate="YYYY-MM-DD"）！
     {
       "type": "PARSE_TIMETABLE",
       "courses": [
@@ -257,9 +262,13 @@ ${JSON.stringify(compactTasks)}
           "teacher": "张老师",
           "classroom": "教三-201",
           "dayOfWeek": 1, // 1=周一 ... 7=周日
-          "startPeriod": 1, // 开始节次 1..12
-          "endPeriod": 2,   // 结束节次 1..12
-          "weekExpr": "1-16周" // 如 "1-16周", "1-15单周", "2-16双周", "1-8,10-14周"
+          "startPeriod": 5, // 精确开始节次 1..12
+          "endPeriod": 7,   // 精确结束节次 1..12（3节连堂务必填 5..7，不可误写成 5..6）
+          "weekExpr": "1-16周", // 如 "1-16周", "1-15单周", "2-16双周", "1-8,10-14周"
+          "itemType": "course", // 课程填 "course"，非课序号会议/活动填 "event"
+          "customStartTime": "", // 仅非课序号会议/活动填 "HH:mm"，如 "12:00"
+          "customEndTime": "",   // 仅非课序号会议/活动填 "HH:mm"，如 "13:00"
+          "specificDate": ""     // 若仅某一天一次性活动，填 "YYYY-MM-DD"
         }
       ]
     },
@@ -328,7 +337,7 @@ export async function analyzeWithMultimodalAI(
   const textInstruction =
     (input.text?.trim() ||
       (hint === 'timetable'
-        ? '请把这些大学课表图片完整解析为 PARSE_TIMETABLE JSON 数据；如果图左侧或格子里有具体上下课时间（如 08:20-09:05），请同时在 actions 中输出 PARSE_BELL_SCHEDULE 同步每小节的真实时间。'
+        ? '请逐列（周一至周日）严格对照表头与左侧节次横线，把这张完整大学课表图片精确解析为 PARSE_TIMETABLE JSON（特别注意核对 3 节连堂如 5-7 节、9-11 节的真实跨度，切勿把相邻列的课程串到空白列）；并同时输出 PARSE_BELL_SCHEDULE 同步左侧每小节的精确起止时间。'
         : hint === 'bell_schedule'
         ? '请把这张学校作息时间表解析为 PARSE_BELL_SCHEDULE JSON 数据。'
         : '请识别图中所有通知、DDL变更、日程或闹钟信息，并输出标准 JSON。')) +
