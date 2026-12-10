@@ -80,6 +80,7 @@ export async function checkGithubLatestRelease(
       const r = await fetch(url, {
         headers: {
           Accept: 'application/vnd.github+json',
+          'User-Agent': 'BugeApp',
         },
         signal: controller.signal,
       });
@@ -92,6 +93,58 @@ export async function checkGithubLatestRelease(
       // Try next mirror
     } finally {
       clearTimeout(timeout);
+    }
+  }
+
+  // Fallback when api.github.com returns 403 (shared VPN/campus IP rate limit) or fails:
+  // Fetch the web releases/latest redirect page which has no 60/hr API rate limit.
+  if (!resp || resp.status === 403 || !resp.ok) {
+    const webLatestUrl = `https://github.com/${repo}/releases/latest`;
+    const webCandidates = [
+      webLatestUrl,
+      ...DOMESTIC_GH_MIRRORS.map((prefix) => `${prefix}${webLatestUrl}`),
+    ];
+    for (const wUrl of webCandidates) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        const wr = await fetch(wUrl, {
+          headers: { 'User-Agent': 'BugeApp' },
+          signal: controller.signal,
+        });
+        if (!wr.ok) continue;
+        const finalUrl = wr.url || '';
+        const tagFromUrl = /\/releases\/tag\/([^/?#]+)/i.exec(finalUrl)?.[1];
+        let latestTag = tagFromUrl ? decodeURIComponent(tagFromUrl) : '';
+        if (!latestTag) {
+          const html = await wr.text();
+          const m = /\/releases\/tag\/(v\d+\.\d+\.\d+)/i.exec(html);
+          if (m?.[1]) latestTag = m[1];
+        }
+        if (latestTag) {
+          const latestBuildNumber = parseBuildNumberFromTag(latestTag);
+          const directApk = `https://github.com/${repo}/releases/download/${latestTag}/buge-${latestTag}.apk`;
+          return {
+            hasUpdate:
+              CURRENT_BUILD_NUMBER === 0 ||
+              latestBuildNumber > CURRENT_BUILD_NUMBER,
+            latestTag,
+            latestBuildNumber,
+            releaseTitle: `不鸽 ${latestTag}`,
+            releaseNotes: '已通过防限流通道检测到最新版本，点击下方直接国内加速覆盖更新（本地数据全保留）。',
+            apkDownloadUrl: directApk,
+            acceleratedApkUrls: [
+              ...DOMESTIC_GH_MIRRORS.map((p) => `${p}${directApk}`),
+              directApk,
+            ],
+            releasePageUrl: `https://github.com/${repo}/releases/tag/${latestTag}`,
+          };
+        }
+      } catch {
+        // Try next candidate
+      } finally {
+        clearTimeout(timeout);
+      }
     }
   }
 
