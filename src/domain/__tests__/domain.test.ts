@@ -397,6 +397,8 @@ test('matchClassroomToBuilding matches Ningbo University North and East campus c
 });
 
 test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and compute in-progress countdown', () => {
+  const localStart = new Date(2026, 11, 12, 14, 0, 0);
+  const localEnd = new Date(2026, 11, 12, 16, 0, 0);
   const raw = JSON.stringify({
     summary: '已识别时间段活动',
     actions: [
@@ -405,8 +407,8 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
         task: {
           title: '【正式答辩】挑战杯院赛',
           courseName: '科创竞赛',
-          startAt: '2026-12-12T14:00:00+08:00',
-          dueAt: '2026-12-12T16:00:00+08:00',
+          startAt: localStart.toISOString(),
+          dueAt: localEnd.toISOString(),
           location: '安中大楼报告厅',
           priority: 'high',
           notes: '提前15分钟拷PPT',
@@ -429,8 +431,8 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
     assert.ok(sameDayStr.includes('14:00 - 16:00'));
 
     const multiDayStr = formatTaskTimeRange(
-      '2026-12-10T09:00:00+08:00',
-      '2026-12-15T17:00:00+08:00'
+      new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+      new Date(2026, 11, 15, 17, 0, 0).toISOString()
     );
     assert.ok(multiDayStr.includes('→'));
 
@@ -457,14 +459,14 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
 
     const beforeBadge = getCountdownBadge(
       baseTask,
-      new Date('2026-12-12T12:00:00+08:00')
+      new Date(2026, 11, 12, 12, 0, 0)
     );
     assert.equal(beforeBadge.label, '2h后开始');
     assert.equal(beforeBadge.urgency, 'critical');
 
     const duringBadge = getCountdownBadge(
       baseTask,
-      new Date('2026-12-12T15:00:00+08:00')
+      new Date(2026, 11, 12, 15, 0, 0)
     );
     assert.equal(duringBadge.label, '进行中 · 剩1h');
     assert.equal(duringBadge.urgency, 'critical');
