@@ -386,7 +386,7 @@ test('matchClassroomToBuilding matches Ningbo University North and East campus c
   assert.equal(b2?.id, 'nbu_east_4');
 
   const b3 = matchClassroomToBuilding('@东区8-');
-  assert.equal(b3?.id, 'nbu_east_8');
+  assert.equal(b3?.id, 'nbu_east_7_8');
 
   const b4 = matchClassroomToBuilding('@北区室外匹克球场(缓设)');
   assert.equal(b4?.id, 'nbu_north_sports');

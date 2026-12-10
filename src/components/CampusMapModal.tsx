@@ -84,6 +84,8 @@ export function CampusMapModal({
         if (item.category !== 'teaching') return false;
       } else if (selectedZone === '🍜 食堂美食') {
         if (item.category !== 'dining') return false;
+      } else if (selectedZone === '🛏️ 宿舍公寓') {
+        if (item.category !== 'dorm') return false;
       } else if (selectedZone === '🏥 生活交通') {
         if (item.category !== 'life') return false;
       } else if (selectedZone !== '全部' && item.zone !== selectedZone) {
@@ -287,6 +289,7 @@ export function CampusMapModal({
                 '全部',
                 '🏫 教学楼',
                 '🍜 食堂美食',
+                '🛏️ 宿舍公寓',
                 '🏥 生活交通',
                 '北区',
                 '东区(本部)',
