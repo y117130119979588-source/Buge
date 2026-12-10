@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -54,6 +54,10 @@ export function UniversalInputBar() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isRecording, setIsRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const isPressingRef = useRef(false);
+  const isPreparingRef = useRef(false);
+  const recordingActiveRef = useRef(false);
+  const recordStartMsRef = useRef(0);
 
   // Manual quick form state
   const [manualTitle, setManualTitle] = useState('');
@@ -135,33 +139,79 @@ export function UniversalInputBar() {
     setErrorText('');
   };
 
+  const safeStopRecorder = async () => {
+    try {
+      await recorder.stop();
+    } catch {
+      // Ignore if recorder wasn't active/prepared
+    }
+  };
+
   const handleStartVoice = async () => {
+    isPressingRef.current = true;
+    if (isPreparingRef.current || recordingActiveRef.current) return;
+    isPreparingRef.current = true;
     try {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
         showToast('请允许麦克风权限以使用一句话语音定闹钟/记DDL');
         return;
       }
+      if (!isPressingRef.current) return;
+
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
       });
-      await recorder.prepareToRecordAsync();
+
+      // Clean up any stale prepared/active session before preparing again
+      if (recorder.isRecording) {
+        await safeStopRecorder();
+      }
+      try {
+        await recorder.prepareToRecordAsync();
+      } catch (prepErr) {
+        const msg = prepErr instanceof Error ? prepErr.message : '';
+        if (/already been prepared/i.test(msg)) {
+          await safeStopRecorder();
+          await recorder.prepareToRecordAsync();
+        } else {
+          throw prepErr;
+        }
+      }
+
+      // If user already released finger while preparing, stop immediately so session doesn't get stuck
+      if (!isPressingRef.current) {
+        await safeStopRecorder();
+        showToast('按住时间太短，请长按「按住说」说话超过 1 秒');
+        return;
+      }
+
       recorder.record();
+      recordingActiveRef.current = true;
+      recordStartMsRef.current = Date.now();
       setIsRecording(true);
     } catch (err) {
+      recordingActiveRef.current = false;
       setIsRecording(false);
+      await safeStopRecorder();
       showToast(`无法启动录音：${err instanceof Error ? err.message : '未知错误'}`);
+    } finally {
+      isPreparingRef.current = false;
     }
   };
 
   const handleStopVoice = async () => {
-    if (!isRecording) return;
+    isPressingRef.current = false;
+    if (!recordingActiveRef.current) return;
+    recordingActiveRef.current = false;
     setIsRecording(false);
+    const durationMs = Date.now() - recordStartMsRef.current;
+
     try {
       await recorder.stop();
       const uri = recorder.uri;
-      if (!uri) {
+      if (!uri || durationMs < 450) {
         showToast('录音时间太短，请按住说话超过 1 秒');
         return;
       }
