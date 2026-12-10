@@ -19,6 +19,7 @@ import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import {
   AI_PROVIDER_PRESETS,
+  fetchAvailableModels,
   type ProviderPresetMeta,
 } from '../services/aiService.ts';
 import type { AIProviderConfig, BellPeriod } from '../domain/types.ts';
@@ -100,6 +101,11 @@ export function SettingsScreen() {
   const [generatingWallpaper, setGeneratingWallpaper] = useState(false);
   const [guideModalTab, setGuideModalTab] = useState<'whats_new' | 'guide' | null>(
     null
+  );
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [modelPickTarget, setModelPickTarget] = useState<'vision' | 'text'>(
+    'vision'
   );
 
   useEffect(() => {
@@ -489,96 +495,6 @@ export function SettingsScreen() {
           在微信/QQ 复制通知或截屏后，切回「不鸽」顶部自动弹出悬浮条，点一下即可自动识别添加。
         </Text>
 
-        {/* Custom Gallery Banner & Nano Banana Live Generator */}
-        <View style={styles.customBannerActionRow}>
-          <Pressable
-            style={[styles.secondaryActionBtn, { flex: 1 }]}
-            onPress={handlePickCustomWallpaper}
-          >
-            <Ionicons name="image-outline" size={15} color={THEME.primary} />
-            <Text style={styles.secondaryActionText}>相册自选横幅</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.secondaryActionBtn, { flex: 1 }]}
-            onPress={() => setShowNanoPanel((v) => !v)}
-          >
-            <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
-            <Text style={styles.secondaryActionText}>Nano Banana 生图</Text>
-          </Pressable>
-        </View>
-
-        {customHeroUri ? (
-          <View style={styles.customActiveBannerRow}>
-            <ImageBackground
-              source={{ uri: customHeroUri }}
-              style={styles.customMiniPreview}
-              imageStyle={{ borderRadius: 8 }}
-              resizeMode="cover"
-            />
-            <Text style={styles.customActiveLabel} numberOfLines={1}>
-              当前正在使用自定义横幅壁纸
-            </Text>
-            <Pressable
-              onPress={() => {
-                setCustomHeroUri(null);
-                showToast('已恢复主题默认横幅');
-              }}
-              style={styles.restoreBannerBtn}
-            >
-              <Text style={styles.restoreBannerText}>恢复默认</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {showNanoPanel ? (
-          <View style={styles.nanoBox}>
-            <Text style={styles.nanoBoxTitle}>
-              🍌 输入画面描述，调用 Nano Banana 现场生成专属横幅
-            </Text>
-            <TextInput
-              style={styles.input}
-              value={nanoPrompt}
-              onChangeText={setNanoPrompt}
-              placeholder="例如：海边日落蓝调时刻、梦幻樱花图书馆..."
-              placeholderTextColor={THEME.textMuted}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {WALLPAPER_PROMPT_CHIPS.map((chip) => (
-                <Pressable
-                  key={chip}
-                  style={styles.nanoChip}
-                  onPress={() => setNanoPrompt(chip)}
-                >
-                  <Text style={styles.nanoChipText}>{chip}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable
-              style={[
-                styles.nanoGenerateBtn,
-                generatingWallpaper && { opacity: 0.7 },
-              ]}
-              disabled={generatingWallpaper}
-              onPress={() => void handleGenerateNanoWallpaper()}
-            >
-              {generatingWallpaper ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Ionicons name="color-wand" size={15} color="#FFFFFF" />
-              )}
-              <Text style={styles.nanoGenerateBtnText}>
-                {generatingWallpaper
-                  ? 'Nano Banana 正在绘制中（约 8~15 秒）...'
-                  : '立即生成并应用横幅'}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.switchLabel}>📋 自动感应复制的通知文字</Text>
@@ -596,96 +512,6 @@ export function SettingsScreen() {
             trackColor={{ false: THEME.border, true: THEME.primary }}
           />
         </View>
-
-        {/* Custom Gallery Banner & Nano Banana Live Generator */}
-        <View style={styles.customBannerActionRow}>
-          <Pressable
-            style={[styles.secondaryActionBtn, { flex: 1 }]}
-            onPress={handlePickCustomWallpaper}
-          >
-            <Ionicons name="image-outline" size={15} color={THEME.primary} />
-            <Text style={styles.secondaryActionText}>相册自选横幅</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.secondaryActionBtn, { flex: 1 }]}
-            onPress={() => setShowNanoPanel((v) => !v)}
-          >
-            <Ionicons name="sparkles-outline" size={15} color={THEME.primary} />
-            <Text style={styles.secondaryActionText}>Nano Banana 生图</Text>
-          </Pressable>
-        </View>
-
-        {customHeroUri ? (
-          <View style={styles.customActiveBannerRow}>
-            <ImageBackground
-              source={{ uri: customHeroUri }}
-              style={styles.customMiniPreview}
-              imageStyle={{ borderRadius: 8 }}
-              resizeMode="cover"
-            />
-            <Text style={styles.customActiveLabel} numberOfLines={1}>
-              当前正在使用自定义横幅壁纸
-            </Text>
-            <Pressable
-              onPress={() => {
-                setCustomHeroUri(null);
-                showToast('已恢复主题默认横幅');
-              }}
-              style={styles.restoreBannerBtn}
-            >
-              <Text style={styles.restoreBannerText}>恢复默认</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {showNanoPanel ? (
-          <View style={styles.nanoBox}>
-            <Text style={styles.nanoBoxTitle}>
-              🍌 输入画面描述，调用 Nano Banana 现场生成专属横幅
-            </Text>
-            <TextInput
-              style={styles.input}
-              value={nanoPrompt}
-              onChangeText={setNanoPrompt}
-              placeholder="例如：海边日落蓝调时刻、梦幻樱花图书馆..."
-              placeholderTextColor={THEME.textMuted}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {WALLPAPER_PROMPT_CHIPS.map((chip) => (
-                <Pressable
-                  key={chip}
-                  style={styles.nanoChip}
-                  onPress={() => setNanoPrompt(chip)}
-                >
-                  <Text style={styles.nanoChipText}>{chip}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable
-              style={[
-                styles.nanoGenerateBtn,
-                generatingWallpaper && { opacity: 0.7 },
-              ]}
-              disabled={generatingWallpaper}
-              onPress={() => void handleGenerateNanoWallpaper()}
-            >
-              {generatingWallpaper ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Ionicons name="color-wand" size={15} color="#FFFFFF" />
-              )}
-              <Text style={styles.nanoGenerateBtnText}>
-                {generatingWallpaper
-                  ? 'Nano Banana 正在绘制中（约 8~15 秒）...'
-                  : '立即生成并应用横幅'}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
 
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
@@ -797,7 +623,7 @@ export function SettingsScreen() {
 
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.fieldLabel}>识图/课表视觉模型</Text>
+            <Text style={styles.fieldLabel}>识图/课表视觉模型（可手填）</Text>
             <TextInput
               style={styles.input}
               value={draftAi.visionModel}
@@ -806,7 +632,7 @@ export function SettingsScreen() {
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.fieldLabel}>纯文本/闹钟推理模型</Text>
+            <Text style={styles.fieldLabel}>纯文本/闹钟模型（可手填）</Text>
             <TextInput
               style={styles.input}
               value={draftAi.textModel}
@@ -814,6 +640,127 @@ export function SettingsScreen() {
               autoCapitalize="none"
             />
           </View>
+        </View>
+
+        {/* Quick Model Selector (Curated Flagships + Live /models Fetch) */}
+        <View style={styles.modelPickerBox}>
+          <View style={styles.modelPickerHeader}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <Pressable
+                style={[
+                  styles.modelTargetPill,
+                  modelPickTarget === 'vision' && styles.modelTargetPillActive,
+                ]}
+                onPress={() => setModelPickTarget('vision')}
+              >
+                <Text
+                  style={[
+                    styles.modelTargetText,
+                    modelPickTarget === 'vision' && styles.modelTargetTextActive,
+                  ]}
+                >
+                  点选识图模型
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.modelTargetPill,
+                  modelPickTarget === 'text' && styles.modelTargetPillActive,
+                ]}
+                onPress={() => setModelPickTarget('text')}
+              >
+                <Text
+                  style={[
+                    styles.modelTargetText,
+                    modelPickTarget === 'text' && styles.modelTargetTextActive,
+                  ]}
+                >
+                  点选文本模型
+                </Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={styles.fetchModelsBtn}
+              disabled={fetchingModels}
+              onPress={async () => {
+                setFetchingModels(true);
+                try {
+                  const list = await fetchAvailableModels(
+                    draftAi.baseUrl,
+                    draftAi.apiKey
+                  );
+                  setFetchedModels(list);
+                  showToast(`已拉取到 ${list.length} 个可用模型，点击即可切换`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '拉取失败');
+                } finally {
+                  setFetchingModels(false);
+                }
+              }}
+            >
+              {fetchingModels ? (
+                <ActivityIndicator size="small" color={THEME.primary} />
+              ) : (
+                <Ionicons name="refresh" size={13} color={THEME.primary} />
+              )}
+              <Text style={styles.fetchModelsText}>拉取全部模型</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+          >
+            {(() => {
+              const curPreset = AI_PROVIDER_PRESETS.find(
+                (p) => p.id === draftAi.presetId
+              );
+              const curated =
+                modelPickTarget === 'vision'
+                  ? curPreset?.visionCandidates ?? []
+                  : curPreset?.textCandidates ?? [];
+              const combined = Array.from(
+                new Set([...curated, ...fetchedModels])
+              );
+              const currentSelected =
+                modelPickTarget === 'vision'
+                  ? draftAi.visionModel
+                  : draftAi.textModel;
+
+              return combined.map((m) => {
+                const isSelected = currentSelected.trim() === m;
+                return (
+                  <Pressable
+                    key={m}
+                    style={[
+                      styles.nanoChip,
+                      isSelected && {
+                        backgroundColor: THEME.primary,
+                        borderColor: THEME.primary,
+                      },
+                    ]}
+                    onPress={() => {
+                      if (modelPickTarget === 'vision') {
+                        setDraftAi({ ...draftAi, visionModel: m });
+                      } else {
+                        setDraftAi({ ...draftAi, textModel: m });
+                      }
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.nanoChipText,
+                        isSelected && { color: '#FFFFFF', fontWeight: '700' },
+                      ]}
+                    >
+                      {m}
+                    </Text>
+                  </Pressable>
+                );
+              });
+            })()}
+          </ScrollView>
         </View>
 
         <Text style={styles.fieldLabel}>
@@ -1623,6 +1570,57 @@ function createStyles(THEME: ThemePalette) {
   guideEntryRow: {
     flexDirection: 'row',
     gap: 10,
+  },
+  modelPickerBox: {
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 12,
+    padding: 9,
+    gap: 7,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  modelPickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
+  },
+  modelTargetPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  modelTargetPillActive: {
+    backgroundColor: THEME.primarySoft,
+    borderColor: THEME.primary,
+  },
+  modelTargetText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: THEME.textSecondary,
+  },
+  modelTargetTextActive: {
+    color: THEME.primary,
+    fontWeight: '700',
+  },
+  fetchModelsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  fetchModelsText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.primary,
   },
 });
 }

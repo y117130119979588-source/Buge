@@ -19,53 +19,87 @@ export interface ProviderPresetMeta {
   visionModel: string;
   textModel: string;
   supportsVision: boolean;
+  visionCandidates: string[];
+  textCandidates: string[];
 }
 
 export const AI_PROVIDER_PRESETS: ProviderPresetMeta[] = [
   {
     id: 'gemini',
     name: 'Google AI Studio · Gemini (免费额度高)',
-    subtitle: 'gemini-3.5-flash-lite 图文/课表/闹钟全能；识别时需开梯子',
+    subtitle: '支持 gemini-3.5-flash / 2.5-pro 等全系模型；识别时需开梯子',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     visionModel: 'gemini-3.5-flash-lite',
     textModel: 'gemini-3.5-flash-lite',
     supportsVision: true,
+    visionCandidates: [
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+    ],
+    textCandidates: [
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+    ],
   },
   {
     id: 'zhipu',
-    name: '智谱 BigModel · GLM-4V-Flash (国内永久免费)',
-    subtitle: '官方长期免费看图与文本，手机不开梯子国内直连',
+    name: '智谱 BigModel · GLM (免费/旗舰可选)',
+    subtitle: '可自由切换旗舰 glm-4.5v / glm-4v-plus 或永久免费 glm-4v-flash',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     visionModel: 'glm-4v-flash',
     textModel: 'glm-4-flash',
     supportsVision: true,
+    visionCandidates: ['glm-4.5v', 'glm-4v-plus-0111', 'glm-4v-flash'],
+    textCandidates: ['glm-4.5', 'glm-4-plus', 'glm-4-flash'],
   },
   {
     id: 'deepseek',
     name: 'DeepSeek 官方 · deepseek-flash (国内直连 · 图文全能)',
-    subtitle: 'deepseek-flash 原生支持看图/识课表，deepseek-chat 文本排期极快极便宜',
+    subtitle: 'deepseek-flash 原生支持看图/识课表，deepseek-chat / reasoner 推理极强',
     baseUrl: 'https://api.deepseek.com/v1',
     visionModel: 'deepseek-flash',
     textModel: 'deepseek-chat',
     supportsVision: true,
+    visionCandidates: ['deepseek-flash'],
+    textCandidates: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-flash'],
   },
   {
     id: 'dashscope',
     name: '阿里百炼 · 通义千问 Qwen-VL',
-    subtitle: '国内直连极稳，Qwen-VL 识图与课表表格精度高',
+    subtitle: '国内直连极稳，qwen-vl-max-latest 看课表与 3 节连堂精度最高',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     visionModel: 'qwen-vl-max-latest',
     textModel: 'qwen-plus',
     supportsVision: true,
+    visionCandidates: [
+      'qwen-vl-max-latest',
+      'qwen2.5-vl-72b-instruct',
+      'qwen-vl-plus-latest',
+    ],
+    textCandidates: ['qwen-max', 'qwen-plus', 'qwen-turbo'],
   },
   {
     id: 'siliconflow',
     name: '硅基流动 SiliconFlow',
-    subtitle: '含 Qwen2.5-VL 视觉模型 + 免费 SenseVoice 极速语音转写',
+    subtitle: '含 Qwen2.5-VL-72B / DeepSeek-V3 / R1 + 免费 SenseVoice 语音转写',
     baseUrl: 'https://api.siliconflow.cn/v1',
     visionModel: 'Qwen/Qwen2.5-VL-72B-Instruct',
-    textModel: 'Qwen/Qwen2.5-72B-Instruct',
+    textModel: 'deepseek-ai/DeepSeek-V3',
     supportsVision: true,
+    visionCandidates: [
+      'Qwen/Qwen2.5-VL-72B-Instruct',
+      'Pro/Qwen/Qwen2.5-VL-7B-Instruct',
+      'deepseek-ai/deepseek-vl2',
+    ],
+    textCandidates: [
+      'deepseek-ai/DeepSeek-V3',
+      'deepseek-ai/DeepSeek-R1',
+      'Qwen/Qwen2.5-72B-Instruct',
+    ],
   },
   {
     id: 'doubao',
@@ -75,17 +109,74 @@ export const AI_PROVIDER_PRESETS: ProviderPresetMeta[] = [
     visionModel: 'doubao-1-5-vision-pro-32k-250115',
     textModel: 'doubao-1-5-pro-32k-250115',
     supportsVision: true,
+    visionCandidates: [
+      'doubao-1-5-vision-pro-32k-250115',
+      'doubao-1-5-thinking-vision-pro-250428',
+    ],
+    textCandidates: ['doubao-1-5-pro-32k-250115', 'deepseek-v3-250324'],
   },
   {
     id: 'custom',
-    name: '自定义 OpenAI 兼容接口',
-    subtitle: '可填任意中转站或私有部署 OpenAI 兼容地址',
+    name: '自定义 OpenAI 兼容接口 / 中转站',
+    subtitle: '支持 OpenAI / Claude / Gemini 任意中转站或私有部署，一键拉取模型列表',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    visionModel: 'gemini-3.5-flash-lite',
-    textModel: 'gemini-3.5-flash-lite',
+    visionModel: 'gpt-4o',
+    textModel: 'gpt-4o',
     supportsVision: true,
+    visionCandidates: [
+      'gpt-4o',
+      'gpt-4.1',
+      'claude-3-7-sonnet-20250219',
+      'gemini-3.5-flash',
+    ],
+    textCandidates: [
+      'gpt-4.1',
+      'gpt-4o',
+      'claude-3-7-sonnet-20250219',
+      'deepseek-chat',
+    ],
   },
 ];
+
+export async function fetchAvailableModels(
+  baseUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  const key = apiKey.trim();
+  if (!key) {
+    throw new Error('请先填写当前平台的 API Key 再拉取模型列表');
+  }
+  const base = baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const resp = await fetch(`${base}/models`, {
+      headers: {
+        Authorization: `Bearer ${key}`,
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`该接口暂不支持自动拉取模型列表 (HTTP ${resp.status})，请直接选用下方推荐模型或手填模型名`);
+    }
+    const json = (await resp.json()) as {
+      data?: Array<{ id?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+    const list = Array.isArray(json.data)
+      ? json.data.map((m) => String(m.id ?? '').trim())
+      : Array.isArray(json.models)
+        ? json.models.map((m) => String(m.id ?? m.name ?? '').replace(/^models\//, '').trim())
+        : [];
+    const unique = Array.from(new Set(list.filter(Boolean))).sort();
+    if (unique.length === 0) {
+      throw new Error('未返回可用模型，请直接手填模型 ID');
+    }
+    return unique.slice(0, 60);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function getDefaultAIConfig(): AIProviderConfig {
   const preset = AI_PROVIDER_PRESETS[0];
