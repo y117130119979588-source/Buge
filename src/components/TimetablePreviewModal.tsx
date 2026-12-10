@@ -13,7 +13,11 @@ import { type ThemePalette } from '../theme/palette.ts';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { useAppStore } from '../store/AppContext.tsx';
 import type { CourseDraft } from '../domain/types.ts';
-import { parseWeekExpression } from '../domain/timetableMath.ts';
+import {
+  calculateFirstMondayFromCurrentWeek,
+  getCurrentAcademicWeek,
+  parseWeekExpression,
+} from '../domain/timetableMath.ts';
 
 const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
@@ -25,17 +29,27 @@ export function TimetablePreviewModal() {
     clearPendingTimetableDrafts,
     confirmTimetableImport,
     courses,
+    semester,
+    updateSemester,
   } = useAppStore();
 
   const [drafts, setDrafts] = useState<CourseDraft[]>([]);
   const [replaceExisting, setReplaceExisting] = useState(true);
+  const [enableWeekCalibrate, setEnableWeekCalibrate] = useState(false);
+  const [weekDraft, setWeekDraft] = useState(1);
 
   useEffect(() => {
     if (pendingTimetableDrafts) {
       setDrafts(pendingTimetableDrafts);
       setReplaceExisting(courses.length === 0);
+      setEnableWeekCalibrate(false);
+      if (semester) {
+        setWeekDraft(
+          Math.max(1, getCurrentAcademicWeek(new Date(), semester.firstMondayDate))
+        );
+      }
     }
-  }, [courses.length, pendingTimetableDrafts]);
+  }, [courses.length, pendingTimetableDrafts, semester]);
 
   if (!pendingTimetableDrafts) return null;
 
@@ -241,9 +255,59 @@ export function TimetablePreviewModal() {
             </View>
           ) : null}
 
+          {/* Optional Current Week Calibration during Timetable Import */}
+          <View style={styles.weekCalibBox}>
+            <View style={styles.weekCalibTopRow}>
+              <Pressable
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}
+                onPress={() => setEnableWeekCalibrate((v) => !v)}
+              >
+                <Ionicons
+                  name={enableWeekCalibrate ? 'checkbox' : 'square-outline'}
+                  size={17}
+                  color={enableWeekCalibrate ? THEME.primary : THEME.textMuted}
+                />
+                <Text style={styles.weekCalibTitle}>
+                  顺手校准「今天是第几教学周」（可暂不填）
+                </Text>
+              </Pressable>
+              {enableWeekCalibrate ? (
+                <View style={styles.weekMiniStepper}>
+                  <Pressable
+                    style={styles.weekMiniBtn}
+                    onPress={() => setWeekDraft((w) => Math.max(1, w - 1))}
+                  >
+                    <Text style={styles.weekMiniBtnText}>-</Text>
+                  </Pressable>
+                  <Text style={styles.weekMiniVal}>第{weekDraft}周</Text>
+                  <Pressable
+                    style={styles.weekMiniBtn}
+                    onPress={() => setWeekDraft((w) => Math.min(25, w + 1))}
+                  >
+                    <Text style={styles.weekMiniBtnText}>+</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.weekCalibHint}>
+              以后想改周次或每节课上下课时间：随时点「课表顶部 · 第X周(校准)」或进「设置与AI → 学期周次与学校作息时间表」调整。
+            </Text>
+          </View>
+
           <Pressable
             style={styles.importBtn}
-            onPress={() => confirmTimetableImport(drafts, replaceExisting)}
+            onPress={async () => {
+              if (enableWeekCalibrate && semester) {
+                await updateSemester({
+                  ...semester,
+                  firstMondayDate: calculateFirstMondayFromCurrentWeek(
+                    new Date(),
+                    weekDraft
+                  ),
+                });
+              }
+              await confirmTimetableImport(drafts, replaceExisting);
+            }}
           >
             <Ionicons name="checkmark-done-circle" size={19} color="#FFFFFF" />
             <Text style={styles.importBtnText}>
@@ -415,6 +479,59 @@ function createStyles(THEME: ThemePalette) {
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  weekCalibBox: {
+    marginTop: 8,
+    backgroundColor: THEME.surfaceSubtle,
+    borderRadius: 12,
+    padding: 10,
+    gap: 5,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  weekCalibTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  weekCalibTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    flex: 1,
+  },
+  weekCalibHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: THEME.textSecondary,
+  },
+  weekMiniStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  weekMiniBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekMiniBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: THEME.primary,
+  },
+  weekMiniVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.primary,
+    minWidth: 44,
+    textAlign: 'center',
   },
 });
 }

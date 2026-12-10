@@ -889,6 +889,22 @@ export function TimetableScreen() {
             >
               <Text style={styles.saveCourseText}>确认设为本周</Text>
             </Pressable>
+            <Pressable
+              style={[
+                styles.quickCamBtn,
+                { justifyContent: 'center', paddingVertical: 10 },
+              ]}
+              onPress={() => {
+                setWeekCalibrateOpen(false);
+                setActiveTab('settings');
+                showToast('可在「学期周次与学校作息时间表」里调整作息与提醒');
+              }}
+            >
+              <Ionicons name="settings-outline" size={14} color={THEME.primary} />
+              <Text style={styles.quickCamBtnText}>
+                去「设置与AI」修改 12 节课作息时间与课前提醒 →
+              </Text>
+            </Pressable>
           </View>
         </View>
       </Modal>
