@@ -37,8 +37,8 @@ import {
 import { prepareImagesForAI } from '../services/imagePrepareService.ts';
 
 const DAY_HEADERS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-const ROW_HEIGHT = 54;
-const BREAK_ROW_HEIGHT = 44;
+const ROW_HEIGHT = 64;
+const BREAK_ROW_HEIGHT = 48;
 const TIMELINE_START_HOUR = 7;
 const TIMELINE_END_HOUR = 23;
 const TIMELINE_HOUR_HEIGHT = 54;
@@ -78,6 +78,11 @@ export function TimetableScreen() {
 
   const [viewingWeek, setViewingWeek] = useState(actualCurrentWeek);
   const [viewMode, setViewMode] = useState<'period' | 'timeline'>('period');
+  const [showWeekend, setShowWeekend] = useState(true);
+  const visibleDays = useMemo(
+    () => (showWeekend ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5]),
+    [showWeekend]
+  );
   const [weekCalibrateOpen, setWeekCalibrateOpen] = useState(false);
   const [calibrateWeekDraft, setCalibrateWeekDraft] = useState(actualCurrentWeek);
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
@@ -524,7 +529,24 @@ export function TimetableScreen() {
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          style={{ flexShrink: 1 }}
+        >
+          <Pressable
+            style={[
+              styles.quickEventBtn,
+              !showWeekend && { backgroundColor: THEME.primarySoft, borderColor: THEME.primary },
+            ]}
+            onPress={() => setShowWeekend((v) => !v)}
+          >
+            <Ionicons name="resize-outline" size={13} color={THEME.primary} />
+            <Text style={styles.quickEventBtnText}>
+              {showWeekend ? '5天宽屏' : '显示周末'}
+            </Text>
+          </Pressable>
           <Pressable
             style={styles.quickEventBtn}
             onPress={() => {
@@ -548,7 +570,7 @@ export function TimetableScreen() {
             <Ionicons name="add-circle-outline" size={14} color={THEME.primary} />
             <Text style={styles.quickEventBtnText}>加会议</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
 
       {/* Custom-Time Events & Weekly DDL Strip when in Period View */}
@@ -639,8 +661,8 @@ export function TimetableScreen() {
                 : '时间'}
           </Text>
         </View>
-        {DAY_HEADERS.map((label, idx) => {
-          const isoDay = idx + 1;
+        {visibleDays.map((isoDay) => {
+          const label = DAY_HEADERS[isoDay - 1];
           const isToday =
             viewingWeek === actualCurrentWeek && isoDay === todayIsoDay;
           const dateNum = semester
@@ -724,9 +746,8 @@ export function TimetableScreen() {
               })}
             </View>
 
-            {/* 7 Weekday Columns */}
-            {DAY_HEADERS.map((_, colIdx) => {
-              const isoDay = colIdx + 1;
+            {/* Weekday Columns */}
+            {visibleDays.map((isoDay) => {
               const dayCourses = courses.filter(
                 (c) => c.dayOfWeek === isoDay && !hasCustomTime(c)
               );
@@ -787,6 +808,11 @@ export function TimetableScreen() {
                       ROW_HEIGHT;
                     const height = Math.max(ROW_HEIGHT - 4, bottom - top - 2);
 
+                    const titleLines =
+                      height >= 175 ? 7 : height >= 115 ? 5 : 3;
+                    const roomLines =
+                      height >= 175 ? 5 : height >= 115 ? 4 : 2;
+
                     return (
                       <Pressable
                         key={course.id}
@@ -798,7 +824,7 @@ export function TimetableScreen() {
                             backgroundColor: isActive
                               ? `${course.colorTag}22`
                               : THEME.surfaceSubtle,
-                            borderLeftWidth: 3.5,
+                            borderLeftWidth: 3,
                             borderLeftColor: isActive
                               ? course.colorTag
                               : THEME.borderStrong,
@@ -815,7 +841,7 @@ export function TimetableScreen() {
                                 : THEME.textSecondary,
                             },
                           ]}
-                          numberOfLines={3}
+                          numberOfLines={titleLines}
                         >
                           {!isActive ? '[非本周] ' : ''}
                           {course.name}
@@ -830,7 +856,7 @@ export function TimetableScreen() {
                                   : THEME.textMuted,
                               },
                             ]}
-                            numberOfLines={2}
+                            numberOfLines={roomLines}
                           >
                             @{course.classroom.replace(/^@+/, '')}
                           </Text>
@@ -977,7 +1003,7 @@ export function TimetableScreen() {
                           <Text
                             style={styles.timelineDdlTitle}
                             numberOfLines={
-                              rangeHeight && rangeHeight >= 52 ? 2 : 1
+                              rangeHeight && rangeHeight >= 40 ? 2 : 1
                             }
                           >
                             {d.task.title}
@@ -1010,9 +1036,8 @@ export function TimetableScreen() {
               ))}
             </View>
 
-            {/* 7 Weekday Columns on Real Clock Scale */}
-            {DAY_HEADERS.map((_, colIdx) => {
-              const isoDay = colIdx + 1;
+            {/* Weekday Columns on Real Clock Scale */}
+            {visibleDays.map((isoDay) => {
               const isTodayCol =
                 viewingWeek === actualCurrentWeek && isoDay === todayIsoDay;
               const dayItems = courses.filter(
@@ -1765,7 +1790,7 @@ function createStyles(THEME: ThemePalette) {
     borderColor: THEME.border,
   },
   leftAxisCorner: {
-    width: 40,
+    width: 34,
     paddingVertical: 7,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1798,7 +1823,7 @@ function createStyles(THEME: ThemePalette) {
     flexDirection: 'row',
   },
   leftAxisCol: {
-    width: 40,
+    width: 34,
     backgroundColor: THEME.surface,
     borderRightWidth: 1,
     borderRightColor: THEME.border,
@@ -1862,23 +1887,25 @@ function createStyles(THEME: ThemePalette) {
   },
   courseBlock: {
     position: 'absolute',
-    left: 1.5,
-    right: 1.5,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    paddingVertical: 4,
+    left: 1,
+    right: 1,
+    borderRadius: 7,
+    paddingHorizontal: 2.5,
+    paddingVertical: 3,
     overflow: 'hidden',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    gap: 2.5,
   },
   blockTitle: {
     fontSize: 10,
     fontWeight: '700',
     color: '#FFFFFF',
-    lineHeight: 13,
+    lineHeight: 12.5,
   },
   blockRoom: {
     fontSize: 9,
     fontWeight: '600',
+    lineHeight: 11.5,
     color: 'rgba(255,255,255,0.9)',
   },
   modalBackdrop: {
