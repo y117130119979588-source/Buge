@@ -80,8 +80,12 @@ export function CampusMapModal({
   const filteredLandmarks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allLandmarks.filter((item) => {
-      if (selectedZone === '🍜 食堂美食') {
+      if (selectedZone === '🏫 教学楼') {
+        if (item.category !== 'teaching') return false;
+      } else if (selectedZone === '🍜 食堂美食') {
         if (item.category !== 'dining') return false;
+      } else if (selectedZone === '🏥 生活交通') {
+        if (item.category !== 'life') return false;
       } else if (selectedZone !== '全部' && item.zone !== selectedZone) {
         return false;
       }
@@ -279,7 +283,17 @@ export function CampusMapModal({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 6 }}
             >
-              {['全部', '🍜 食堂美食', '北区', '东区(本部)', '西区', '自定义'].map((z) => {
+              {[
+                '全部',
+                '🏫 教学楼',
+                '🍜 食堂美食',
+                '🏥 生活交通',
+                '北区',
+                '东区(本部)',
+                '西区',
+                '梅山/植物园',
+                '自定义',
+              ].map((z) => {
                 const active = selectedZone === z;
                 return (
                   <Pressable
