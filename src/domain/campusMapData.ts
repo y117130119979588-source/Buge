@@ -2,6 +2,7 @@ export interface CampusLandmark {
   id: string;
   name: string;
   zone: '东区(本部)' | '北区' | '西区' | '梅山/植物园' | '自定义';
+  category?: 'teaching' | 'dining' | 'life';
   aliases: string[];
   locationHint: string;
   mapQuery: string;
@@ -101,9 +102,74 @@ export const NBU_DEFAULT_LANDMARKS: CampusLandmark[] = [
     id: 'nbu_linxingqin',
     name: '林杏琴会堂 / 锦绣小剧场',
     zone: '东区(本部)',
+    category: 'teaching',
     aliases: ['林杏琴', '会堂', '锦绣小剧场', '小剧场'],
     locationHint: '宁大本部大型报告厅与讲座/文艺演出常用场馆，校园讲座与重要会议常在此举办。',
     mapQuery: '宁波大学林杏琴会堂',
+  },
+  // ==================== 食堂与美食 ====================
+  {
+    id: 'nbu_dining_1',
+    name: '第一餐厅（一食堂）',
+    zone: '东区(本部)',
+    category: 'dining',
+    aliases: ['一食堂', '第一餐厅', '东区食堂', '吃饭'],
+    locationHint: '位于本部东区，分一二两层，涵盖大众大伙与各地特色小吃，东区下课干饭最方便。',
+    mapQuery: '宁波大学第一餐厅',
+  },
+  {
+    id: 'nbu_dining_2',
+    name: '第二餐厅（二食堂 · 含清真）',
+    zone: '东区(本部)',
+    category: 'dining',
+    aliases: ['二食堂', '第二餐厅', '清真餐厅', '东区清真'],
+    locationHint: '位于本部东区，一楼大众餐厅、二楼设清真餐厅，菜品实惠丰富。',
+    mapQuery: '宁波大学第二餐厅',
+  },
+  {
+    id: 'nbu_dining_yongjiang',
+    name: '甬江学生餐厅（宁园美食广场）',
+    zone: '东区(本部)',
+    category: 'dining',
+    aliases: ['甬江餐厅', '宁园', '美食广场', '沸点咖啡'],
+    locationHint: '宁大高人气多层综合餐厅：一楼轻食咖啡茶语、二楼自选炒菜/火锅、三楼宁园美食广场。',
+    mapQuery: '宁波大学甬江餐厅',
+  },
+  {
+    id: 'nbu_dining_3',
+    name: '第三餐厅（三食堂）',
+    zone: '西区',
+    category: 'dining',
+    aliases: ['三食堂', '第三餐厅', '西区食堂', '西区清真'],
+    locationHint: '位于本部/西区交界，一楼大众餐、二楼西区清真餐厅、三楼教工餐厅。',
+    mapQuery: '宁波大学第三餐厅',
+  },
+  {
+    id: 'nbu_dining_5',
+    name: '第五餐厅（北区食堂）',
+    zone: '北区',
+    category: 'dining',
+    aliases: ['五食堂', '第五餐厅', '北区食堂', '北区吃饭'],
+    locationHint: '位于北区学生公寓与教学区旁，环境宽敞明亮，常有宁波时令海鲜与特色简餐，北区下课首选。',
+    mapQuery: '宁波大学第五餐厅',
+  },
+  {
+    id: 'nbu_dining_north_village',
+    name: '北一村 / 北二村餐厅 & 商业步行街',
+    zone: '北区',
+    category: 'dining',
+    aliases: ['北一村', '北二村', '步行街', '小吃街', '农贸步行街'],
+    locationHint: '位于北区生活圈，玻璃幕墙双层现代餐厅及周边小吃步行街，夜宵聚餐和日用采买一站搞定。',
+    mapQuery: '宁波大学北区步行街',
+  },
+  {
+    id: 'nbu_hospital',
+    name: '宁波大学校医院',
+    zone: '东区(本部)',
+    category: 'life',
+    aliases: ['校医院', '医务室', '看病', '体检'],
+    locationHint: '宁大校内医疗与体检点，日常看病开药、体测/入学体检常去。',
+    mapQuery: '宁波大学校医院',
   },
 ];
 

@@ -80,13 +80,17 @@ export function CampusMapModal({
   const filteredLandmarks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allLandmarks.filter((item) => {
-      if (selectedZone !== '全部' && item.zone !== selectedZone) return false;
+      if (selectedZone === '🍜 食堂美食') {
+        if (item.category !== 'dining') return false;
+      } else if (selectedZone !== '全部' && item.zone !== selectedZone) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
         item.locationHint.toLowerCase().includes(q) ||
         item.aliases.some((a) => a.toLowerCase().includes(q)) ||
-        (matchedBuilding?.id === item.id)
+        matchedBuilding?.id === item.id
       );
     });
   }, [allLandmarks, matchedBuilding?.id, searchQuery, selectedZone]);
@@ -275,7 +279,7 @@ export function CampusMapModal({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 6 }}
             >
-              {['全部', '北区', '东区(本部)', '自定义'].map((z) => {
+              {['全部', '🍜 食堂美食', '北区', '东区(本部)', '西区', '自定义'].map((z) => {
                 const active = selectedZone === z;
                 return (
                   <Pressable
