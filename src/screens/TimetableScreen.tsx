@@ -511,7 +511,7 @@ export function TimetableScreen() {
                   </Text>
                   <Text style={styles.customEventChipName} numberOfLines={1}>
                     {ev.name}
-                    {ev.classroom ? ` · @${ev.classroom}` : ''}
+                    {ev.classroom ? ` · @${ev.classroom.replace(/^@+/, '')}` : ''}
                   </Text>
                 </Pressable>
               );
@@ -693,7 +693,7 @@ export function TimetableScreen() {
                             ]}
                             numberOfLines={2}
                           >
-                            @{course.classroom}
+                            @{course.classroom.replace(/^@+/, '')}
                           </Text>
                         ) : null}
                       </Pressable>
@@ -820,7 +820,7 @@ export function TimetableScreen() {
                             ]}
                             numberOfLines={1}
                           >
-                            @{item.classroom}
+                            @{item.classroom.replace(/^@+/, '')}
                           </Text>
                         ) : null}
                       </Pressable>
