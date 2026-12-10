@@ -158,6 +158,7 @@ export type AIAction =
         location?: string;
         priority?: TaskPriority;
         notes?: string;
+        subtasks?: string[];
         remindOffsetsMin?: number[];
       };
     }

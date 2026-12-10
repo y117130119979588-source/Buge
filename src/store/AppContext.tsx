@@ -516,6 +516,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             priority: act.task.priority ?? 'medium',
             status: 'todo',
             notes: act.task.notes ?? '',
+            subtasks: (act.task.subtasks ?? []).map((st, sIdx) => ({
+              id: `sub_${Date.now()}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
+              title: st,
+              done: false,
+            })),
             remindOffsetsMin: act.task.remindOffsetsMin ?? [1440, 180, 30],
             sourceType: meta.sourceType,
             sourceSnippet: meta.sourceSnippet,

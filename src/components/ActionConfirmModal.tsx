@@ -342,6 +342,12 @@ export function ActionConfirmModal() {
                       />
                     </View>
 
+                    {act.task.subtasks && act.task.subtasks.length > 0 ? (
+                      <Text style={styles.notesPreview} numberOfLines={2}>
+                        前置/清单：{act.task.subtasks.map((s) => `☐ ${s}`).join('  ')}
+                      </Text>
+                    ) : null}
+
                     {act.task.notes ? (
                       <Text style={styles.notesPreview} numberOfLines={2}>
                         备注：{act.task.notes}

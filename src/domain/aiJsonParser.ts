@@ -96,6 +96,18 @@ export function extractAndValidateAIEnvelope(
           startAt = parsedStart.toISOString();
         }
       }
+      const subtasks = Array.isArray(t.subtasks)
+        ? t.subtasks
+            .map((s) =>
+              typeof s === 'string'
+                ? s.trim()
+                : s && typeof s === 'object' && typeof (s as { title?: unknown }).title === 'string'
+                ? String((s as { title: string }).title).trim()
+                : ''
+            )
+            .filter(Boolean)
+            .slice(0, 8)
+        : undefined;
       actions.push({
         type: 'CREATE_TASK',
         task: {
@@ -106,6 +118,7 @@ export function extractAndValidateAIEnvelope(
           location: String(t.location ?? '').trim(),
           priority: normalizePriority(t.priority),
           notes: String(t.notes ?? '').trim(),
+          subtasks: subtasks && subtasks.length > 0 ? subtasks : undefined,
           remindOffsetsMin: Array.isArray(t.remindOffsetsMin)
             ? t.remindOffsetsMin.map(Number).filter((n) => !Number.isNaN(n) && n >= 0)
             : [1440, 180, 30],

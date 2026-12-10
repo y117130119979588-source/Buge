@@ -410,6 +410,7 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
           location: '安中大楼报告厅',
           priority: 'high',
           notes: '提前15分钟拷PPT',
+          subtasks: ['完成教学评价', '阅读选课须知'],
         },
       },
     ],
@@ -420,6 +421,7 @@ test('time-range DDL tasks parse startAt/dueAt, format range cleanly, and comput
   assert.equal(env.actions[0].type, 'CREATE_TASK');
   if (env.actions[0].type === 'CREATE_TASK') {
     assert.ok(env.actions[0].task.startAt);
+    assert.deepEqual(env.actions[0].task.subtasks, ['完成教学评价', '阅读选课须知']);
     const sameDayStr = formatTaskTimeRange(
       env.actions[0].task.startAt,
       env.actions[0].task.dueAt
