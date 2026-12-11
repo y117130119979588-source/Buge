@@ -7,7 +7,7 @@ export interface AlertPreference {
 }
 
 export const DEFAULT_ALERT_PREF: AlertPreference = {
-  alertMode: 'sound_and_vibrate',
+  alertMode: 'vibrate_only',
   vibrateStrength: 'strong',
 };
 

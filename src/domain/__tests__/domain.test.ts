@@ -24,6 +24,7 @@ import { getCountdownBadge } from '../timelineGrouping.ts';
 import { extractAndValidateAIEnvelope } from '../aiJsonParser.ts';
 import { computeLongScreenshotSlices } from '../imageSliceMath.ts';
 import {
+  DEFAULT_ALERT_PREF,
   getClassChannelId,
   getDdlChannelId,
   getVibrationPattern,
@@ -523,7 +524,9 @@ test('mapMinutesToPeriodGridY maps in-period, lunch-break, and late-night times 
   assert.ok(yLate > yPeriod9);
 });
 
-test('alertConfig produces distinct Android channel IDs per alert mode and stronger vibration rhythms', () => {
+test('alertConfig defaults to vibrate_only and produces distinct Android channel IDs per alert mode', () => {
+  assert.equal(DEFAULT_ALERT_PREF.alertMode, 'vibrate_only');
+  assert.equal(DEFAULT_ALERT_PREF.vibrateStrength, 'strong');
   const strongPattern = getVibrationPattern('strong');
   const standardPattern = getVibrationPattern('standard');
   assert.ok(strongPattern.length > standardPattern.length);

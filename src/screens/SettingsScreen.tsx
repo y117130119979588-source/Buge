@@ -1013,12 +1013,12 @@ export function SettingsScreen() {
             />
           </View>
 
-          <Text style={styles.fieldLabel}>📳 震动与提醒方式（支持图书馆静音强震）</Text>
+          <Text style={styles.fieldLabel}>📳 震动与提醒方式（默认图书馆静音强震）</Text>
           <View style={styles.remindPillsRow}>
             {(
               [
+                { id: 'vibrate_only', label: '📳 仅震动(默认)' },
                 { id: 'sound_and_vibrate', label: '🔔 响铃+震动' },
-                { id: 'vibrate_only', label: '📳 仅震动(图书馆)' },
                 { id: 'sound_only', label: '🔊 仅响铃' },
               ] as Array<{ id: AlertMode; label: string }>
             ).map((opt) => {
