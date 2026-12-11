@@ -151,6 +151,7 @@ interface AppContextValue {
   saveSingleCourse: (course: CourseItem) => Promise<void>;
   removeCourse: (courseId: string) => Promise<void>;
   updateSemester: (next: SemesterConfig) => Promise<void>;
+  rescheduleAllNotifications: () => Promise<void>;
   updateAIConfig: (next: AIProviderConfig) => Promise<void>;
 }
 
@@ -852,6 +853,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [courses, showToast]
   );
 
+  const rescheduleAllNotifications = useCallback(async () => {
+    if (!semester) return;
+    await rescheduleRollingCourseNotifications(courses, semester);
+    for (const t of tasks) {
+      if (t.status === 'done') continue;
+      const synced = await syncTaskRemindersAndCalendar(
+        t,
+        semester.syncTasksToCalendar
+      );
+      await upsertTask({ ...t, ...synced });
+    }
+    setTasks(await getAllTasks());
+  }, [courses, semester, tasks]);
+
   const updateAIConfig = useCallback(
     async (next: AIProviderConfig) => {
       const normalized: AIProviderConfig = {
@@ -973,6 +988,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveSingleCourse,
         removeCourse,
         updateSemester,
+        rescheduleAllNotifications,
         updateAIConfig,
       }}
     >

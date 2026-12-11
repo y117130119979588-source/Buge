@@ -24,6 +24,11 @@ import { getCountdownBadge } from '../timelineGrouping.ts';
 import { extractAndValidateAIEnvelope } from '../aiJsonParser.ts';
 import { computeLongScreenshotSlices } from '../imageSliceMath.ts';
 import {
+  getClassChannelId,
+  getDdlChannelId,
+  getVibrationPattern,
+} from '../alertConfig.ts';
+import {
   classifyResourcePreview,
   getResourceSemesterLabel,
   inferSemesterLabel,
@@ -516,4 +521,18 @@ test('mapMinutesToPeriodGridY maps in-period, lunch-break, and late-night times 
   // Dinner time sits strictly inside the dinner break band (between period 8 end and period 9 top)
   assert.ok(yDinner >= 8 * rowH + breakH && yDinner < yPeriod9);
   assert.ok(yLate > yPeriod9);
+});
+
+test('alertConfig produces distinct Android channel IDs per alert mode and stronger vibration rhythms', () => {
+  const strongPattern = getVibrationPattern('strong');
+  const standardPattern = getVibrationPattern('standard');
+  assert.ok(strongPattern.length > standardPattern.length);
+
+  const c1 = getDdlChannelId({ alertMode: 'sound_and_vibrate', vibrateStrength: 'strong' });
+  const c2 = getDdlChannelId({ alertMode: 'vibrate_only', vibrateStrength: 'strong' });
+  assert.notEqual(c1, c2);
+  assert.notEqual(
+    getClassChannelId({ alertMode: 'vibrate_only', vibrateStrength: 'standard' }),
+    getClassChannelId({ alertMode: 'sound_only', vibrateStrength: 'standard' })
+  );
 });

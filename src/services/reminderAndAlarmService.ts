@@ -1,7 +1,8 @@
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Calendar from 'expo-calendar';
 import * as IntentLauncher from 'expo-intent-launcher';
+import * as SecureStore from 'expo-secure-store';
 import type {
   AlarmDraft,
   CourseItem,
@@ -12,19 +13,84 @@ import {
   getUpcomingClassOccurrences,
   isoWeekdayToAndroidCalendarDay,
 } from '../domain/timetableMath.ts';
+import {
+  DEFAULT_ALERT_PREF,
+  getClassChannelId,
+  getDdlChannelId,
+  getVibrationPattern,
+  type AlertMode,
+  type AlertPreference,
+  type VibrateStrength,
+} from '../domain/alertConfig.ts';
 
-const DDL_CHANNEL_ID = 'campus-ddl-urgent';
-const CLASS_CHANNEL_ID = 'campus-class-prealert';
+export type { AlertMode, AlertPreference, VibrateStrength };
+export { getClassChannelId, getDdlChannelId, getVibrationPattern };
+
 const SYSTEM_CALENDAR_NAME = '不鸽 · DDL与课表';
+const ALERT_PREF_STORE_KEY = 'buge_alert_preference_v1';
 
+let cachedAlertPref: AlertPreference | null = null;
 let handlerConfigured = false;
+let foregroundListenerRegistered = false;
 
-export async function initializeNotificationChannels(): Promise<boolean> {
+export async function loadAlertPreference(): Promise<AlertPreference> {
+  if (cachedAlertPref) return cachedAlertPref;
   try {
-    if (!handlerConfigured) {
+    const raw = await SecureStore.getItemAsync(ALERT_PREF_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AlertPreference>;
+      cachedAlertPref = {
+        alertMode:
+          parsed.alertMode === 'vibrate_only' ||
+          parsed.alertMode === 'sound_only' ||
+          parsed.alertMode === 'sound_and_vibrate'
+            ? parsed.alertMode
+            : DEFAULT_ALERT_PREF.alertMode,
+        vibrateStrength:
+          parsed.vibrateStrength === 'standard' ||
+          parsed.vibrateStrength === 'strong'
+            ? parsed.vibrateStrength
+            : DEFAULT_ALERT_PREF.vibrateStrength,
+      };
+      return cachedAlertPref;
+    }
+  } catch {}
+  cachedAlertPref = { ...DEFAULT_ALERT_PREF };
+  return cachedAlertPref;
+}
+
+export async function saveAlertPreference(
+  next: AlertPreference
+): Promise<AlertPreference> {
+  cachedAlertPref = next;
+  try {
+    await SecureStore.setItemAsync(ALERT_PREF_STORE_KEY, JSON.stringify(next));
+  } catch {}
+  await initializeNotificationChannels(next);
+  return next;
+}
+
+export function previewVibrationPattern(strength: VibrateStrength): void {
+  if (Platform.OS === 'web') return;
+  try {
+    Vibration.cancel();
+    Vibration.vibrate(getVibrationPattern(strength));
+  } catch {}
+}
+
+export async function initializeNotificationChannels(
+  explicitPref?: AlertPreference
+): Promise<boolean> {
+  try {
+    const pref = explicitPref ?? (await loadAlertPreference());
+    const enableVibrate = pref.alertMode !== 'sound_only';
+    const enableSound = pref.alertMode !== 'vibrate_only';
+    const pattern = getVibrationPattern(pref.vibrateStrength);
+
+    if (!handlerConfigured || explicitPref) {
       Notifications.setNotificationHandler({
         handleNotification: async () => ({
-          shouldPlaySound: true,
+          shouldPlaySound: enableSound,
           shouldSetBadge: true,
           shouldShowBanner: true,
           shouldShowList: true,
@@ -33,21 +99,42 @@ export async function initializeNotificationChannels(): Promise<boolean> {
       handlerConfigured = true;
     }
 
+    if (!foregroundListenerRegistered) {
+      Notifications.addNotificationReceivedListener(() => {
+        const cur = cachedAlertPref ?? DEFAULT_ALERT_PREF;
+        if (cur.alertMode !== 'sound_only') {
+          previewVibrationPattern(cur.vibrateStrength);
+        }
+      });
+      foregroundListenerRegistered = true;
+    }
+
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync(DDL_CHANNEL_ID, {
-        name: 'DDL 截止强提醒',
+      const ddlChannelId = getDdlChannelId(pref);
+      const classChannelId = getClassChannelId(pref);
+
+      await Notifications.setNotificationChannelAsync(ddlChannelId, {
+        name:
+          pref.alertMode === 'vibrate_only'
+            ? 'DDL 仅震动提醒'
+            : 'DDL 截止强提醒',
         importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 300, 180, 300],
+        vibrationPattern: enableVibrate ? pattern : undefined,
         lightColor: '#4F46E5',
-        enableVibrate: true,
+        enableVibrate,
+        sound: enableSound ? 'default' : null,
       });
 
-      await Notifications.setNotificationChannelAsync(CLASS_CHANNEL_ID, {
-        name: '课前教室提醒',
+      await Notifications.setNotificationChannelAsync(classChannelId, {
+        name:
+          pref.alertMode === 'vibrate_only'
+            ? '课前仅震动提醒'
+            : '课前教室提醒',
         importance: Notifications.AndroidImportance.HIGH,
-        vibrationPattern: [0, 200, 120, 200],
+        vibrationPattern: enableVibrate ? pattern : undefined,
         lightColor: '#0D9488',
-        enableVibrate: true,
+        enableVibrate,
+        sound: enableSound ? 'default' : null,
       });
     }
 
@@ -59,6 +146,58 @@ export async function initializeNotificationChannels(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function sendTestVibrationNotification(): Promise<boolean> {
+  const pref = await loadAlertPreference();
+  if (pref.alertMode !== 'sound_only') {
+    previewVibrationPattern(pref.vibrateStrength);
+  }
+  const granted = await initializeNotificationChannels(pref);
+  if (!granted || Platform.OS === 'web') return false;
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: '📳 「不鸽」震动提醒测试',
+        body:
+          pref.alertMode === 'vibrate_only'
+            ? '当前为「图书馆仅强震动」模式，无声音打扰！'
+            : pref.alertMode === 'sound_only'
+            ? '当前为「仅响铃」模式'
+            : '响铃 + 强震动通道工作正常！',
+        sound: pref.alertMode !== 'vibrate_only',
+        data: { kind: 'vibration_test' },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 3,
+        channelId: getDdlChannelId(pref),
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function openAppNotificationSettings(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await IntentLauncher.startActivityAsync(
+      IntentLauncher.ActivityAction.APP_NOTIFICATION_SETTINGS,
+      {
+        extra: {
+          'android.provider.extra.APP_PACKAGE': 'com.campus.ddlassistant',
+        },
+      }
+    );
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync(
+        IntentLauncher.ActivityAction.APPLICATION_DETAILS_SETTINGS
+      );
+    } catch {}
   }
 }
 
@@ -138,7 +277,8 @@ export async function dispatchSystemClockAlarm(
 
 async function scheduleFallbackAlarmNotification(alarm: AlarmDraft): Promise<void> {
   try {
-    await initializeNotificationChannels();
+    const pref = await loadAlertPreference();
+    await initializeNotificationChannels(pref);
     const now = new Date();
     const target = new Date(
       now.getFullYear(),
@@ -157,13 +297,13 @@ async function scheduleFallbackAlarmNotification(alarm: AlarmDraft): Promise<voi
         body: `设定时间 ${String(alarm.hour).padStart(2, '0')}:${String(
           alarm.minute
         ).padStart(2, '0')} 已到`,
-        sound: true,
+        sound: pref.alertMode !== 'vibrate_only',
         data: { kind: 'fallback_alarm' },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: target,
-        channelId: DDL_CHANNEL_ID,
+        channelId: getDdlChannelId(pref),
       },
     });
   } catch {
@@ -277,7 +417,10 @@ export async function syncTaskRemindersAndCalendar(
 
   // 2. Schedule multi-stage local notifications
   try {
-    const granted = await initializeNotificationChannels();
+    const pref = await loadAlertPreference();
+    const granted = await initializeNotificationChannels(pref);
+    const enableSound = pref.alertMode !== 'vibrate_only';
+    const ddlChannelId = getDdlChannelId(pref);
     if (granted) {
       if (hasValidRange && parsedStart) {
         const startTrigger = new Date(parsedStart.getTime() - 15 * 60 * 1000);
@@ -288,13 +431,13 @@ export async function syncTaskRemindersAndCalendar(
               body: `还有 15 分钟开始${
                 task.courseName ? ` · ${task.courseName}` : ''
               }${task.location ? ` @ ${task.location}` : ''}`,
-              sound: true,
+              sound: enableSound,
               data: { kind: 'ddl_reminder', taskId: task.id },
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
               date: startTrigger,
-              channelId: DDL_CHANNEL_ID,
+              channelId: ddlChannelId,
             },
           });
           newNotificationIds.push(startNotifId);
@@ -313,13 +456,13 @@ export async function syncTaskRemindersAndCalendar(
               body: `${formatOffsetLabel(offsetMin)}${
                 task.courseName ? ` · ${task.courseName}` : ''
               }${task.location ? ` @ ${task.location}` : ''}`,
-              sound: true,
+              sound: enableSound,
               data: { kind: 'ddl_reminder', taskId: task.id },
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
               date: triggerTime,
-              channelId: DDL_CHANNEL_ID,
+              channelId: ddlChannelId,
             },
           });
           newNotificationIds.push(id);
@@ -379,8 +522,11 @@ export async function rescheduleRollingCourseNotifications(
 ): Promise<number> {
   if (Platform.OS === 'web') return 0;
   try {
-    const granted = await initializeNotificationChannels();
+    const pref = await loadAlertPreference();
+    const granted = await initializeNotificationChannels(pref);
     if (!granted) return 0;
+    const enableSound = pref.alertMode !== 'vibrate_only';
+    const classChannelId = getClassChannelId(pref);
 
     // Cancel previously scheduled course_reminder notifications only
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
@@ -409,13 +555,13 @@ export async function rescheduleRollingCourseNotifications(
           body: `地点：${occ.course.classroom || '未填教室'} · ${hh}:${mm} 开始（第${
             occ.course.startPeriod
           }-${occ.course.endPeriod}节）`,
-          sound: true,
+          sound: enableSound,
           data: { kind: 'course_reminder', courseId: occ.course.id },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: occ.remindAt,
-          channelId: CLASS_CHANNEL_ID,
+          channelId: classChannelId,
         },
       });
       count += 1;

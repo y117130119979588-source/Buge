@@ -28,7 +28,20 @@ import {
   DEFAULT_BELL_SCHEDULE,
   getCurrentAcademicWeek,
 } from '../domain/timetableMath.ts';
-import { openBatteryWhitelistSettings } from '../services/reminderAndAlarmService.ts';
+import {
+  DEFAULT_ALERT_PREF,
+  type AlertMode,
+  type AlertPreference,
+  type VibrateStrength,
+} from '../domain/alertConfig.ts';
+import {
+  loadAlertPreference,
+  openAppNotificationSettings,
+  openBatteryWhitelistSettings,
+  previewVibrationPattern,
+  saveAlertPreference,
+  sendTestVibrationNotification,
+} from '../services/reminderAndAlarmService.ts';
 import {
   exportAndShareBackupFile,
   pickAndRestoreBackupFile,
@@ -79,6 +92,7 @@ export function SettingsScreen() {
     semester,
     updateAIConfig,
     updateSemester,
+    rescheduleAllNotifications,
     submitToAI,
     runOfflineDemo,
     reloadAllData,
@@ -110,6 +124,8 @@ export function SettingsScreen() {
   const [modelPickTarget, setModelPickTarget] = useState<'vision' | 'text'>(
     'vision'
   );
+  const [alertPref, setAlertPref] =
+    useState<AlertPreference>(DEFAULT_ALERT_PREF);
 
   useEffect(() => {
     setDraftAi(aiConfig);
@@ -118,6 +134,7 @@ export function SettingsScreen() {
   useEffect(() => {
     loadSavedGithubRepo().then(setGithubRepo).catch(() => {});
     loadAutoDetectPrefs().then(setAutoDetectPrefs).catch(() => {});
+    loadAlertPreference().then(setAlertPref).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -206,6 +223,32 @@ export function SettingsScreen() {
       ...semester,
       firstMondayDate: newFirstMonday,
     });
+  };
+
+  const handleUpdateAlertPref = async (patch: Partial<AlertPreference>) => {
+    const next: AlertPreference = { ...alertPref, ...patch };
+    setAlertPref(next);
+    if (next.alertMode !== 'sound_only') {
+      previewVibrationPattern(next.vibrateStrength);
+    }
+    await saveAlertPreference(next);
+    await rescheduleAllNotifications();
+    showToast(
+      next.alertMode === 'vibrate_only'
+        ? '📳 已切换为「仅强震动 · 图书馆模式」，现有提醒已同步更新'
+        : next.alertMode === 'sound_only'
+        ? '🔔 已切换为「仅响铃」，现有提醒已同步更新'
+        : '🔔📳 已切换为「响铃 + 强震动」，现有提醒已同步更新'
+    );
+  };
+
+  const handleTestVibration = async () => {
+    const ok = await sendTestVibrationNotification();
+    if (ok) {
+      showToast('📳 已触发立即试震，3 秒后将再弹出一条通知验证锁屏震动');
+    } else {
+      showToast('📳 已试震；如需弹窗提醒，请点下方打开系统通知开关');
+    }
   };
 
   const handlePhotoParseBellSchedule = async () => {
@@ -968,6 +1011,106 @@ export function SettingsScreen() {
               }
               trackColor={{ false: '#CBD5E1', true: THEME.primary }}
             />
+          </View>
+
+          <Text style={styles.fieldLabel}>📳 震动与提醒方式（支持图书馆静音强震）</Text>
+          <View style={styles.remindPillsRow}>
+            {(
+              [
+                { id: 'sound_and_vibrate', label: '🔔 响铃+震动' },
+                { id: 'vibrate_only', label: '📳 仅震动(图书馆)' },
+                { id: 'sound_only', label: '🔊 仅响铃' },
+              ] as Array<{ id: AlertMode; label: string }>
+            ).map((opt) => {
+              const active = alertPref.alertMode === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  style={[
+                    styles.remindPill,
+                    active && styles.remindPillActive,
+                  ]}
+                  onPress={() => handleUpdateAlertPref({ alertMode: opt.id })}
+                >
+                  <Text
+                    style={[
+                      styles.remindPillText,
+                      active && styles.remindPillTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {alertPref.alertMode !== 'sound_only' ? (
+            <>
+              <Text style={styles.fieldLabel}>震动强度节奏</Text>
+              <View style={styles.remindPillsRow}>
+                {(
+                  [
+                    { id: 'strong', label: '⚡ 强力三连长震 (防漏)' },
+                    { id: 'standard', label: '〰️ 标准双震' },
+                  ] as Array<{ id: VibrateStrength; label: string }>
+                ).map((st) => {
+                  const active = alertPref.vibrateStrength === st.id;
+                  return (
+                    <Pressable
+                      key={st.id}
+                      style={[
+                        styles.remindPill,
+                        active && styles.remindPillActive,
+                      ]}
+                      onPress={() =>
+                        handleUpdateAlertPref({ vibrateStrength: st.id })
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.remindPillText,
+                          active && styles.remindPillTextActive,
+                        ]}
+                      >
+                        {st.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
+
+          <View style={styles.bellActionRow}>
+            <Pressable
+              style={styles.secondaryActionBtn}
+              onPress={handleTestVibration}
+            >
+              <Ionicons
+                name="pulse-outline"
+                size={15}
+                color={THEME.primary}
+              />
+              <Text style={styles.secondaryActionText}>
+                一键试震 & 3秒后发测试通知
+              </Text>
+            </Pressable>
+            {Platform.OS === 'android' ? (
+              <Pressable
+                style={styles.secondaryActionBtn}
+                onPress={openAppNotificationSettings}
+              >
+                <Ionicons
+                  name="notifications-outline"
+                  size={15}
+                  color={THEME.primary}
+                />
+                <Text style={styles.secondaryActionText}>
+                  检查系统通知/振动权限
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
 
           {Platform.OS === 'android' ? (
